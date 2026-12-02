@@ -253,6 +253,7 @@ $CmbBand.SelectedIndex = switch ($initCfg.Band) {
     ([Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) { 2 }
     default { 0 }
 }
+
 $CmbWan = $window.FindName("CmbWan")
 $TxtMaxClients = $window.FindName("TxtMaxClients")
 
@@ -271,6 +272,7 @@ if ($CmbWan.SelectedIndex -lt 0 -and $CmbWan.Items.Count -gt 0) { $CmbWan.Select
 $regMax = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings" -Name "WifiMaxPeerCount" -ErrorAction SilentlyContinue).WifiMaxPeerCount
 $TxtMaxClients.Text = if ($regMax) { "$regMax" } else { "$($manager.MaxClientCount)" }
 
+$CmbAuth = $window.FindName("CmbAuth")
 $CmbAuth.SelectedIndex = switch ($initCfg.AuthenticationKind) {
     ([Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3TransitionMode) { 1 }
     ([Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3) { 2 }
@@ -417,7 +419,7 @@ $bgPs = [powershell]::Create().AddScript({
 
                         $syncData.ClientHistory[$ip] = @{
                             TimeObj   = $now
-                            TimeStr   = ($now.ToString("dd.MM.YYYY HH:mm"))
+                            TimeStr   = ($now.ToString("dd.MM.yyyy HH:mm"))
                             DownBytes = 0.0
                             UpBytes   = 0.0
                             Name      = $hName
@@ -521,7 +523,7 @@ function Start-HotspotNonBlocking {
 
     $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
     $stepTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
-    $stepTimer.Tag = @{ Step = 0; Config = $cfg }
+    $stepTimer.Tag = @{ Step = 0; Config = $cfg; RestartSvc = $ApplyConfig }
     
     $stepTimer.Add_Tick({
         $state = $this.Tag
