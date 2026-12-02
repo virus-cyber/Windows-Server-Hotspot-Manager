@@ -444,6 +444,7 @@ $bgPs = [powershell]::Create().AddScript({
     $lastTx = 0.0
     $lastTime = Get-Date
 
+    $localSiteStats = @{}
     
     while ($syncData.Running) {
         try {
@@ -546,29 +547,51 @@ $bgPs = [powershell]::Create().AddScript({
                     $weight = if ($sCount -gt 0) { $sCount } elseif ($n.State -eq "Reachable") { 1 } else { 0 }
                     $clientSessions[$ip] = @{ Count = $sCount; Weight = $weight }
                     $totalActiveWeight += $weight
-                    # Определяем активные сайты и сохраняем в журнал пользователя
+                    
+                    # Структурированный учет сайтов для клиента: [IP клиента] -> @{ "Сайт" = @{ FirstTime; LastTime; Bytes; Hits; Endpoint } }
+                    if (-not $localSiteStats.ContainsKey($ip)) {
+                        $localSiteStats[$ip] = @{}
+                    }
+                    $uSites = $localSiteStats[$ip]
+
                     $userSessions = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip})
                     $webSessions = @($userSessions | Where-Object {$_.ExternalDestinationPort -in @(443, 80)})
                     if ($webSessions.Count -eq 0) { $webSessions = $userSessions }
-
-                    if (-not $syncData.SiteLogs.ContainsKey($ip)) {
-                        $syncData.SiteLogs[$ip] = ""
-                    }
 
                     $siteCol = "—"
                     if ($webSessions.Count -gt 0) {
                         $lastSess = $webSessions | Select-Object -Last 1
                         $siteCol = Resolve-ServicePretty $lastSess.ExternalDestinationAddress
-                        
-                        # Записываем уникальные обращения в журнал пользователя (сверху вниз — новые сверху)
-                        $timeStamp = (Get-Date -Format "HH:mm:ss")
-                        $logEntry = "[$timeStamp]  $siteCol  ($($lastSess.ExternalDestinationAddress):$($lastSess.ExternalDestinationPort))"
-                        $currentLog = $syncData.SiteLogs[$ip]
-                        # Добавляем запись, если этот сайт не был записан последним
-                        if ($currentLog -notmatch [regex]::Escape($siteCol)) {
-                            $syncData.SiteLogs[$ip] = "$logEntry`n$currentLog"
+                        $proto = if ($lastSess.Protocol -eq 6) { "TCP" } elseif ($lastSess.Protocol -eq 17) { "UDP" } else { "$($lastSess.Protocol)" }
+                        $epStr = "$($lastSess.ExternalDestinationAddress):$($lastSess.ExternalDestinationPort) ($proto)"
+                        $timeNowStr = $now.ToString("dd.MM HH:mm:ss")
+
+                        # Распределяем скачанный за этот тик трафик клиента на активный сайт
+                        $siteDeltaBytes = if ($dt -gt 0.2 -and $totalActiveWeight -gt 0) { ($deltaDown + $deltaUp) * ($cInfo.Weight / $totalActiveWeight) } else { 0 }
+
+                        if (-not $uSites.ContainsKey($siteCol)) {
+                            $uSites[$siteCol] = @{
+                                FirstTime = $timeNowStr
+                                LastTime  = $timeNowStr
+                                Bytes     = [double]$siteDeltaBytes
+                                Hits      = 1
+                                Endpoint  = $epStr
+                            }
+                        } else {
+                            $uSites[$siteCol].LastTime = $timeNowStr
+                            $uSites[$siteCol].Bytes   += [double]$siteDeltaBytes
+                            $uSites[$siteCol].Hits    += 1
+                            $uSites[$siteCol].Endpoint = $epStr
                         }
-                    }                    
+                    }
+
+                    # Формируем компактную строку журнала для передачи в UI (сортируем по последнему обращению)
+                    $logLines = foreach ($k in $uSites.Keys) {
+                        $st = $uSites[$k]
+                        $mbStr = Format-BytesPretty $st.Bytes
+                        "[$($st.LastTime)]  $k  |  Трафик: $mbStr  |  Запросов: $($st.Hits)  |  Сервер: $($st.Endpoint)  (Вход: $($st.FirstTime))"
+                    }
+                    $syncData.SiteLogs[$ip] = ($logLines | Sort-Object -Descending) -join "`n"                 
                 }
 
                 $rawRows = foreach ($n in $neighbors) {
@@ -625,6 +648,15 @@ $bgPs = [powershell]::Create().AddScript({
 
             $nat = Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue
             $syncData.Nat = if ($nat) { "NAT Активен (192.168.137.1)" } else { "NAT Отключен" }
+        } catch {}
+        
+        # Принудительная очистка памяти .NET для удержания ОЗУ в пределах 40-60 МБ
+        [System.GC]::Collect()
+        [System.GC]::WaitForPendingFinalizers()
+        try {
+            $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+            $proc.MinWorkingSet = [IntPtr]1048576
+            $proc.MaxWorkingSet = [IntPtr]52428800
         } catch {}
         Start-Sleep -Milliseconds 1200
     }
@@ -869,7 +901,7 @@ $BtnUnban.Add_Click({
         [System.Windows.MessageBox]::Show("Блокировка с устройства $($sel.IP) снята.", "Разблокировка", "OK", "Information")
     }
 })
-# Открытие окна с историей посещенных сайтов по двойному клику на строку пользователя
+
 $GridClients.Add_MouseDoubleClick({
     $sel = $GridClients.SelectedItem
     if (-not $sel) { return }
@@ -881,24 +913,30 @@ $GridClients.Add_MouseDoubleClick({
         $historyText = "История обращений для этого устройства пока пуста (ожидание трафика)..."
     }
 
-    # Создаем красивое всплывающее окно журнала посещений
     [xml]$logXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-
-        Title="Журнал активности: $devTitle [$targetIp]" Height="460" Width="560"
+        Title="Детальная статистика клиента: $devTitle [$targetIp]" Height="520" Width="840"
         WindowStartupLocation="CenterOwner" Background="#1E1E1E" Foreground="White" FontFamily="Segoe UI">
     <Grid Margin="15">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <TextBlock Grid.Row="0" Text="ПОСЕЩЕННЫЕ САЙТЫ И СЕРВИСЫ (НОВЫЕ СВЕРХУ):" FontSize="12" Foreground="#4FC3F7" FontWeight="Bold" Margin="0,0,0,10"/>
-        <TextBox Grid.Row="1" x:Name="TxtLogBox" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
-                 Background="#252526" Foreground="#E0E0E0" BorderBrush="#3F3F46" Padding="10" FontFamily="Consolas" FontSize="13"/>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="BtnClearLog" Content="Очистить историю" Background="#D84315" Foreground="White" Padding="12,6" Margin="0,0,10,0" BorderThickness="0"/>
+        <Border Grid.Row="0" Background="#252526" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="СВОДКА ПО УСТРОЙСТВУ" FontSize="11" Foreground="#9E9E9E" FontWeight="Bold"/>
+                <TextBlock Text="Устройство: $devTitle  |  IP: $targetIp  |  В сети с: $($sel.TimeInfo)" Foreground="#FFFFFF" Margin="0,4,0,2"/>
+                <TextBlock Text="Канал: $($sel.ChannelInfo)  |  Общий трафик: $($sel.Traffic)  |  Статус: $($sel.Status)" Foreground="#81C784"/>
+            </StackPanel>
+        </Border>
+        <TextBlock Grid.Row="1" Text="ЖУРНАЛ ПОСЕЩЕННЫХ РЕСУРСОВ (ВРЕМЯ, ПОТРАЧЕННЫЙ ТРАФИК, ЗАПРОСЫ, IP:ПОРТ):" FontSize="11" Foreground="#4FC3F7" FontWeight="Bold" Margin="0,0,0,8"/>
+        <TextBox Grid.Row="2" x:Name="TxtLogBox" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                 Background="#252526" Foreground="#E0E0E0" BorderBrush="#3F3F46" Padding="10" FontFamily="Consolas" FontSize="12"/>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="BtnClearLog" Content="Очистить журнал" Background="#D84315" Foreground="White" Padding="12,6" Margin="0,0,10,0" BorderThickness="0"/>
             <Button x:Name="BtnCloseLog" Content="Закрыть" Background="#2D2D30" Foreground="White" Padding="15,6" BorderThickness="0"/>
         </StackPanel>
     </Grid>
@@ -911,7 +949,7 @@ $GridClients.Add_MouseDoubleClick({
 
     $logWin.FindName("BtnClearLog").Add_Click({
         $syncData.SiteLogs[$targetIp] = ""
-        $txtBox.Text = "История очищена."
+        $txtBox.Text = "Журнал очищен."
     })
     $logWin.FindName("BtnCloseLog").Add_Click({ $logWin.Close() })
     $null = $logWin.ShowDialog()
