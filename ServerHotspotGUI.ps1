@@ -254,6 +254,7 @@ if ($Silent) {
                    </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>              
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
+                <DataGridTextColumn Header="Активный сайт / Сервис" Binding="{Binding CurrentSite}" Width="175"/>
               </DataGrid.Columns>
         </DataGrid>
 
@@ -407,13 +408,42 @@ $bgPs = [powershell]::Create().AddScript({
             default { return "Клиент Wi-Fi" }
         }
     }
+    
+    $dnsCache = @{}
+    function Resolve-ServicePretty($extIp) {
+        if (-not $extIp -or $extIp -eq "0.0.0.0") { return "—" }
+        if ($dnsCache.ContainsKey($extIp)) { return $dnsCache[$extIp] }
+        $hostName = $extIp
+        try {
+            $task = [System.Net.Dns]::GetHostEntryAsync($extIp)
+            if ($task.Wait(150) -and $task.Result.HostName) {
+                $raw = $task.Result.HostName.ToLower()
+                if ($raw -match "1e100\.net|google|youtube|ggpht") { $hostName = "YouTube / Google" }
+                elseif ($raw -match "vk\.com|userapi|vkontakte|mail\.ru") { $hostName = "VK / Mail.ru" }
+                elseif ($raw -match "telegram|t\.me") { $hostName = "Telegram" }
+                elseif ($raw -match "whatsapp|fbcdn|instagram|facebook") { $hostName = "WhatsApp / Meta" }
+                elseif ($raw -match "yandex|ya\.ru") { $hostName = "Яндекс" }
+                elseif ($raw -match "tiktok|byteoversea") { $hostName = "TikTok" }
+                elseif ($raw -match "cloudflare") { $hostName = "Cloudflare" }
+                elseif ($raw -match "amazonaws|cloudfront") { $hostName = "AWS Cloud" }
+                elseif ($raw -match "apple|icloud") { $hostName = "Apple / iCloud" }
+                elseif ($raw -match "microsoft|msedge|windows") { $hostName = "Microsoft" }
+                else {
+                    $parts = $raw -split "\."
+                    if ($parts.Count -ge 2) { $hostName = "$($parts[-2]).$($parts[-1])" } else { $hostName = $raw }
+                }
+            }
+        } catch {}
+        $dnsCache[$extIp] = $hostName
+        return $hostName
+    }
 
     # Локальный словарь истории внутри самого фонового потока (работает в 10 раз быстрее и без конфликтов потоков!)
     $localHistory = @{}
     $lastRx = 0.0
     $lastTx = 0.0
     $lastTime = Get-Date
-    $dnsCache и Resolve-ServicePrett
+
     
     while ($syncData.Running) {
         try {
@@ -731,7 +761,7 @@ $uiTimer.Add_Tick({
     if ($syncData.ClientsRaw -ne "") {
         foreach ($row in ($syncData.ClientsRaw -split ";")) {
             $parts = $row -split "\|"
-            if ($parts.Count -eq 7) {
+            if ($parts.Count -eq 8) {
                 $uiList += [PSCustomObject]@{
                     IP          = $parts[0]
                     Device      = $parts[1]
@@ -853,7 +883,7 @@ $GridClients.Add_MouseDoubleClick({
 
     # Создаем красивое всплывающее окно журнала посещений
     [xml]$logXaml = @"
-<Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         Title="Журнал активности: $devTitle [$targetIp]" Height="460" Width="560"
         WindowStartupLocation="CenterOwner" Background="#1E1E1E" Foreground="White" FontFamily="Segoe UI">
     <Grid Margin="15">
