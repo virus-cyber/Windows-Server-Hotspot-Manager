@@ -270,6 +270,7 @@ $bgPs = [powershell]::Create().AddScript({
                 }
             }
 
+            Import-Module NetTCPIP -ErrorAction SilentlyContinue
             if ($gwIp -and $gwIp.IPAddress -eq "192.168.137.1") {
                 $idx = $gwIp.InterfaceIndex
                 $syncData.Speed = "Линк: Активен (Индекс $idx)"
@@ -283,14 +284,16 @@ $bgPs = [powershell]::Create().AddScript({
                 $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue)
                 $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" })
 
-                # Ищем всех клиентов в подсети 192.168.137.x напрямую по индексу интерфейса
-                $neighbors = @(Get-NetNeighbor -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
-                    $_.IPAddress -like "192.168.137.*" -and
-                    ($_.State -in @("Reachable","Stale","Delay","Probe"))
+                $neighbors = @(Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+                    $_.IPAddress -like "192.168.137.*" -and 
+                    $_.IPAddress -ne "192.168.137.1" -and 
+                    $_.IPAddress -ne "192.168.137.255" -and
+                    $_.LinkLayerAddress -ne "00-00-00-00-00-00" -and
+                    $_.LinkLayerAddress -ne ""
                 })
 
                 $activeCount = [math]::Max(1, $neighbors.Count)
-                $clientList = foreach ($n in $neighbors) {
+                $rawRows = foreach ($n in $neighbors) {
                     $ip = $n.IPAddress
                     if (-not $syncData.ClientHistory.ContainsKey($ip)) {
                         $syncData.ClientHistory[$ip] = @{
@@ -308,21 +311,13 @@ $bgPs = [powershell]::Create().AddScript({
                     
                     $statusStr = if ($isBanned) { "ЗАБЛОКИРОВАН" }
                                  elseif ($sessCount -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($sessCount соед.)" }
-                                 else { "Ожидание" }
+                                 else { "$($n.State)" }
 
-                    @{
-                        IP          = $ip
-                        MAC         = $n.LinkLayerAddress
-                        ConnectedAt = $hist.Time
-                        Traffic     = "$cDown / $cUp МБ"
-                        Status      = $statusStr
-                    }
+                    "$ip|$($n.LinkLayerAddress)|$($hist.Time)|$cDown / $cUp МБ|$statusStr"
                 }
-                $syncData.Clients = @($clientList)
+                $syncData.ClientsRaw = ($rawRows -join ";")
             } else {
-                $syncData.Speed = "Линк: Ожидание шлюза"
-                $syncData.Bssid = "Интерфейс: Не активен"
-                $syncData.Clients = @()
+              $syncData.ClientsRaw = "" вместо $syncData.Clients = @()
             }
 
             $nat = Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue
@@ -422,22 +417,32 @@ $uiTimer.Add_Tick({
     $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
     
     $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
-    $uiList = foreach ($c in $syncData.Clients) {
-      [PSCustomObject]@{
-        IP          = $c.IP
-        MAC         = $c.MAC
-        ConnectedAt = $c.ConnectedAt
-        Traffic     = $c.Traffic
-        Status      = $c.Status
-      }
+    $uiList = @()
+    if ($syncData.ClientsRaw -ne "") {
+        foreach ($row in ($syncData.ClientsRaw -split ";")) {
+            $parts = $row -split "\|"
+            if ($parts.Count -eq 5) {
+                $uiList += [PSCustomObject]@{
+                    IP          = $parts[0]
+                    MAC         = $parts[1]
+                    ConnectedAt = $parts[2]
+                    Traffic     = $parts[3]
+                    Status      = $parts[4]
+                }
+            }
+        }
     }
-    $GridClients.ItemsSource = @($uiList)
-
+    $count = [math]::Max($manager.ClientCount, $uiList.Count)
+    $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
+    
+    $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
+    $GridClients.ItemsSource = $uiList
     if ($selectedIp) {
         foreach ($item in $GridClients.Items) {
             if ($item.IP -eq $selectedIp) { $GridClients.SelectedItem = $item; break }
         }
     }
+
 })
 $uiTimer.Start()
 
