@@ -285,10 +285,7 @@ $bgPs = [powershell]::Create().AddScript({
 
                 # Ищем всех клиентов в подсети 192.168.137.x напрямую по индексу интерфейса
                 $neighbors = @(Get-NetNeighbor -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
-                    $_.IPAddress -like "192.168.137.*" -and 
-                    $_.IPAddress -ne "192.168.137.1" -and 
-                    $_.IPAddress -ne "192.168.137.255" -and 
-                    $_.LinkLayerAddress -ne "00-00-00-00-00-00" -and
+                    $_.IPAddress -like "192.168.137.*" -and
                     ($_.State -in @("Reachable","Stale","Delay","Probe"))
                 })
 
