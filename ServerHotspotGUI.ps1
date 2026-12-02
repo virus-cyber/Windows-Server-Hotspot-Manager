@@ -252,9 +252,9 @@ if ($Silent) {
                        <Setter Property="VerticalAlignment" Value="Center"/>
                      </Style>
                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>              
-                <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
+                </DataGridTextColumn>        
                 <DataGridTextColumn Header="Активный сайт / Сервис" Binding="{Binding CurrentSite}" Width="175"/>
+                <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
               </DataGrid.Columns>
         </DataGrid>
 
@@ -884,6 +884,8 @@ $GridClients.Add_MouseDoubleClick({
     # Создаем красивое всплывающее окно журнала посещений
     [xml]$logXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+
         Title="Журнал активности: $devTitle [$targetIp]" Height="460" Width="560"
         WindowStartupLocation="CenterOwner" Background="#1E1E1E" Foreground="White" FontFamily="Segoe UI">
     <Grid Margin="15">
