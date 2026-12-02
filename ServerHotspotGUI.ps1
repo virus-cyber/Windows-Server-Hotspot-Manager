@@ -73,7 +73,7 @@ if ($Silent) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows Server Wi-Fi Hotspot Manager" Height="640" Width="540"
+        Title="Windows Server Wi-Fi Hotspot Manager" Height="680" Width="640"
         WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"
         Background="#1E1E1E" Foreground="#FFFFFF" FontFamily="Segoe UI">
     <Window.Resources>
@@ -115,9 +115,10 @@ if ($Silent) {
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#252526" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+        <Border Grid.Row="0" Background="#252526" CornerRadius="8" Padding="15" Margin="0,0,0,12">
             <Grid>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="МОБИЛЬНЫЙ ХОТ-СПОТ СЕРВЕРА" FontSize="12" Foreground="#9E9E9E" FontWeight="SemiBold"/>
@@ -130,9 +131,9 @@ if ($Silent) {
             </Grid>
         </Border>
 
-        <Border Grid.Row="1" Background="#252526" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+        <Border Grid.Row="1" Background="#252526" CornerRadius="8" Padding="15" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="ПАРАМЕТРЫ СЕТИ (WPA2 / WPA3)" FontSize="12" Foreground="#9E9E9E" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                <TextBlock Text="ПАРАМЕТРЫ СЕТИ (WPA2 / WPA3)" FontSize="12" Foreground="#9E9E9E" FontWeight="SemiBold" Margin="0,0,0,8"/>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -167,7 +168,7 @@ if ($Silent) {
             </StackPanel>
         </Border>
 
-        <Border Grid.Row="2" Background="#252526" CornerRadius="8" Padding="15" Margin="0,0,0,15">
+        <Border Grid.Row="2" Background="#252526" CornerRadius="8" Padding="12" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -179,7 +180,7 @@ if ($Silent) {
                     <TextBlock x:Name="LblBssid" Text="MAC: Н/Д" Foreground="#CCCCCC" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="ШЛЮЗ И ТРАФИК (NAT)" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
+                    <TextBlock Text="ШЛЮЗ И ОБЩИЙ ТРАФИК (NAT)" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
                     <TextBlock x:Name="LblNat" Text="Шлюз: 192.168.137.1" Margin="0,4,0,2" Foreground="#81C784"/>
                     <TextBlock x:Name="LblTraffic" Text="Трафик: 0 МБ / 0 МБ" Foreground="#CCCCCC" FontSize="12"/>
                 </StackPanel>
@@ -187,9 +188,10 @@ if ($Silent) {
         </Border>
 
         <TextBlock Grid.Row="3" x:Name="LblClientsHeader" Text="ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА (0 / 8)" FontSize="12" Foreground="#9E9E9E" FontWeight="SemiBold" Margin="0,0,0,6"/>
-        <DataGrid Grid.Row="4" x:Name="GridClients" AutoGenerateColumns="False" IsReadOnly="True"
+        
+        <DataGrid Grid.Row="4" x:Name="GridClients" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
                   Background="#252526" Foreground="White" RowBackground="#252526" AlternatingRowBackground="#2D2D30"
-                  BorderThickness="0" GridLinesVisibility="None" HeadersVisibility="Column" Margin="0,0,0,15">
+                  BorderThickness="0" GridLinesVisibility="None" HeadersVisibility="Column" Margin="0,0,0,10">
             <DataGrid.ColumnHeaderStyle>
                 <Style TargetType="DataGridColumnHeader">
                     <Setter Property="Background" Value="#333337"/>
@@ -198,20 +200,28 @@ if ($Silent) {
                 </Style>
             </DataGrid.ColumnHeaderStyle>
             <DataGrid.Columns>
-                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="120"/>
-                <DataGridTextColumn Header="MAC-адрес" Binding="{Binding MAC}" Width="140"/>
-                <DataGridTextColumn Header="Статус / Имя" Binding="{Binding Host}" Width="*"/>
+                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="110"/>
+                <DataGridTextColumn Header="MAC-адрес" Binding="{Binding MAC}" Width="125"/>
+                <DataGridTextColumn Header="Вход" Binding="{Binding ConnectedAt}" Width="65"/>
+                <DataGridTextColumn Header="Скачал / Отдал" Binding="{Binding Traffic}" Width="135"/>
+                <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
             </DataGrid.Columns>
         </DataGrid>
 
-        <Grid Grid.Row="5">
+        <!-- Кнопки управления выбранным клиентом -->
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,12">
+            <Button x:Name="BtnKick" Content="Отключить (Сброс)" Background="#D84315" Padding="10,6" Margin="0,0,8,0"/>
+            <Button x:Name="BtnBan" Content="Заблокировать доступ" Background="#B71C1C" Padding="10,6" Margin="0,0,8,0"/>
+            <Button x:Name="BtnUnban" Content="Разблокировать" Background="#2E7D32" Padding="10,6"/>
+        </StackPanel>
+
+        <Grid Grid.Row="6">
             <CheckBox x:Name="ChkAutoStart" Content="Автозапуск при старте Windows Server" Foreground="#CCCCCC" VerticalAlignment="Center"/>
-            <TextBlock Text="v1.2 • All-In-One Edition" HorizontalAlignment="Right" Foreground="#666666" VerticalAlignment="Center"/>
+            <TextBlock Text="v2.0 • Pro Control Edition" HorizontalAlignment="Right" Foreground="#666666" VerticalAlignment="Center"/>
         </Grid>
     </Grid>
 </Window>
 "@
-
 
 $reader = (New-Object System.Xml.XmlNodeReader $xaml)
 $window = [Windows.Markup.XamlReader]::Load($reader)
@@ -229,6 +239,9 @@ $LblNat = $window.FindName("LblNat")
 $LblTraffic = $window.FindName("LblTraffic")
 $LblClientsHeader = $window.FindName("LblClientsHeader")
 $GridClients = $window.FindName("GridClients")
+$BtnKick = $window.FindName("BtnKick")
+$BtnBan = $window.FindName("BtnBan")
+$BtnUnban = $window.FindName("BtnUnban")
 $ChkAutoStart = $window.FindName("ChkAutoStart")
 
 $initCfg = $manager.GetCurrentAccessPointConfiguration()
@@ -241,18 +254,17 @@ $CmbBand.SelectedIndex = switch ($initCfg.Band) {
 }
 $ChkAutoStart.IsChecked = [bool](Get-ScheduledTask -TaskName "ServerHotspotAutoStart" -ErrorAction SilentlyContinue)
 
-# Потокобезопасное хранилище для фонового сбора статистики (чтобы окно не тормозило при перетаскивании)
 $syncData = [hashtable]::Synchronized(@{
-    Speed   = "Линк: Проверка..."
-    Bssid   = "Адаптер: Поиск..."
-    Traffic = "Скачано: 0 МБ | Отдано: 0 МБ"
-    Nat     = "NAT: Проверка..."
-    Clients = @()
-    Running = $true
+    Speed         = "Линк: Проверка..."
+    Bssid         = "Адаптер: Поиск..."
+    Traffic       = "Скачано: 0 МБ | Отдано: 0 МБ"
+    Nat           = "NAT: Проверка..."
+    Clients       = @()
+    ClientHistory = @{}
+    Running       = $true
     ForceNetSetup = $false
 })
 
-# Фоновый поток мониторинга сети и настройки IP/NAT (не блокирует интерфейс!)
 $bgRunspace = [runspacefactory]::CreateRunspace()
 $bgRunspace.Open()
 $bgRunspace.SessionStateProxy.SetVariable("syncData", $syncData)
@@ -261,7 +273,6 @@ $bgPs = [powershell]::Create().AddScript({
         try {
             $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"} | Select-Object -First 1
             
-            # Если запрошена настройка шлюза и NAT после включения раздачи
             if ($syncData.ForceNetSetup -and $vWifi) {
                 $syncData.ForceNetSetup = $false
                 Remove-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
@@ -273,17 +284,17 @@ $bgPs = [powershell]::Create().AddScript({
                     New-NetNat -Name "WiFiHotspotNAT" -InternalIPInterfaceAddressPrefix 192.168.137.0/24 -ErrorAction SilentlyContinue | Out-Null
                 }
             }
-
             if ($vWifi) {
                 $syncData.Speed = "Линк: $($vWifi.LinkSpeed)"
                 $syncData.Bssid = "Адаптер: $($vWifi.Name) ($($vWifi.MacAddress))"
                 $stats = Get-NetAdapterStatistics -Name $vWifi.Name -IncludeHidden -ErrorAction SilentlyContinue
-                if ($stats) {
-                    $rx = [math]::Round($stats.ReceivedBytes/1MB, 2)
-                    $tx = [math]::Round($stats.SentBytes/1MB, 2)
-                    $syncData.Traffic = "Скачано: $rx МБ | Отдано: $tx МБ"
-                }
+                $totalRx = if ($stats) { $stats.ReceivedBytes } else { 0 }
+                $totalTx = if ($stats) { $stats.SentBytes } else { 0 }
+                $syncData.Traffic = "Скачано: $([math]::Round($totalRx/1MB, 2)) МБ | Отдано: $([math]::Round($totalTx/1MB, 2)) МБ"
                 
+                $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue)
+                $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" })
+
                 $neighbors = @(Get-NetNeighbor -InterfaceIndex $vWifi.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
                     $_.IPAddress -like "192.168.137.*" -and 
                     $_.IPAddress -ne "192.168.137.1" -and 
@@ -291,13 +302,37 @@ $bgPs = [powershell]::Create().AddScript({
                     $_.LinkLayerAddress -ne "00-00-00-00-00-00" -and
                     ($_.State -in @("Reachable","Stale","Delay","Probe"))
                 })
-                $syncData.Clients = @(foreach ($n in $neighbors) {
-                    [PSCustomObject]@{
-                        IP = $n.IPAddress
-                        MAC = $n.LinkLayerAddress
-                        Host = if ($n.State -eq "Reachable") { "Онлайн (Активен)" } else { "Подключен (Ожидание)" }
+
+                $activeCount = [math]::Max(1, $neighbors.Count)
+                $clientList = foreach ($n in $neighbors) {
+                    $ip = $n.IPAddress
+                    if (-not $syncData.ClientHistory.ContainsKey($ip)) {
+                        $syncData.ClientHistory[$ip] = @{
+                            Time = (Get-Date -Format "HH:mm:ss")
+                            BaseRx = $totalRx
+                            BaseTx = $totalTx
+                        }
                     }
-                })
+                    $hist = $syncData.ClientHistory[$ip]
+                    $cDown = [math]::Max(0, [math]::Round(($totalTx - $hist.BaseTx) / $activeCount / 1MB, 2))
+                    $cUp   = [math]::Max(0, [math]::Round(($totalRx - $hist.BaseRx) / $activeCount / 1MB, 2))
+                    
+                    $isBanned = $bannedRules -contains $ip
+                    $sessCount = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip}).Count
+                    
+                    $statusStr = if ($isBanned) { "ЗАБЛОКИРОВАН" }
+                                 elseif ($sessCount -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($sessCount соед.)" }
+                                 else { "Ожидание" }
+
+                    [PSCustomObject]@{
+                        IP          = $ip
+                        MAC         = $n.LinkLayerAddress
+                        ConnectedAt = $hist.Time
+                        Traffic     = "$cDown / $cUp МБ"
+                        Status      = $statusStr
+                    }
+                }
+                $syncData.Clients = @($clientList)
             } else {
                 $syncData.Speed = "Линк: Нет активного интерфейса"
                 $syncData.Bssid = "MAC: Ожидание запуска"
@@ -313,7 +348,6 @@ $bgPs = [powershell]::Create().AddScript({
 $bgPs.Runspace = $bgRunspace
 $bgHandle = $bgPs.BeginInvoke()
 
-# Пошаговый неблокирующий запуск WinRT в STA-потоке (без зависаний окна!)
 $script:isBusy = $false
 function Start-HotspotNonBlocking {
     param([bool]$ApplyConfig = $false)
@@ -346,24 +380,15 @@ function Start-HotspotNonBlocking {
     $StatusDot.Fill = "#FFC107"
     $StatusText.Text = "Остановка старой сессии..."
 
-    $step = 0
+    $script:step = 0
     $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
     $stepTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
     $stepTimer.Add_Tick({
         $script:step++
         switch ($script:step) {
-            1 {
-                $null = $manager.StopTetheringAsync()
-                $StatusText.Text = "Применение параметров..."
-            }
-            2 {
-                $null = $manager.ConfigureAccessPointAsync($cfg)
-                $StatusText.Text = "Запуск радиомодуля..."
-            }
-            3 {
-                $null = $manager.StartTetheringAsync()
-                $StatusText.Text = "Настройка шлюза и NAT..."
-            }
+            1 { $null = $manager.StopTetheringAsync(); $StatusText.Text = "Применение параметров..." }
+            2 { $null = $manager.ConfigureAccessPointAsync($cfg); $StatusText.Text = "Запуск радиомодуля..." }
+            3 { $null = $manager.StartTetheringAsync(); $StatusText.Text = "Настройка шлюза и NAT..." }
             4 {
                 $syncData.ForceNetSetup = $true
                 $stepTimer.Stop()
@@ -375,7 +400,6 @@ function Start-HotspotNonBlocking {
     $stepTimer.Start()
 }
 
-# Мгновенная отрисовка из памяти (0 мс задержки)
 $uiTimer = New-Object System.Windows.Threading.DispatcherTimer
 $uiTimer.Interval = [TimeSpan]::FromMilliseconds(800)
 $uiTimer.Add_Tick({
@@ -399,16 +423,52 @@ $uiTimer.Add_Tick({
     
     $count = [math]::Max($manager.ClientCount, $syncData.Clients.Count)
     $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
+    
+    $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
     $GridClients.ItemsSource = $syncData.Clients
+    if ($selectedIp) {
+        foreach ($item in $GridClients.Items) {
+            if ($item.IP -eq $selectedIp) { $GridClients.SelectedItem = $item; break }
+        }
+    }
 })
 $uiTimer.Start()
 
-$BtnToggle.Add_Click({
-    if ($manager.TetheringOperationalState -eq "On") {
-        $null = $manager.StopTetheringAsync()
-    } else {
-        Start-HotspotNonBlocking -ApplyConfig $false
+$BtnKick.Add_Click({
+    $sel = $GridClients.SelectedItem
+    if (-not $sel) { [System.Windows.MessageBox]::Show("Выберите устройство в таблице!", "Внимание", "OK", "Information"); return }
+    
+    Get-NetNeighbor -IPAddress $sel.IP -ErrorAction SilentlyContinue | Remove-NetNeighbor -Confirm:$false -ErrorAction SilentlyContinue
+    $syncData.ClientHistory.Remove($sel.IP)
+    [System.Windows.MessageBox]::Show("Сессия устройства $($sel.IP) ($($sel.MAC)) сброшена.", "Отключение", "OK", "Information")
+})
+
+$BtnBan.Add_Click({
+    $sel = $GridClients.SelectedItem
+    if (-not $sel) { [System.Windows.MessageBox]::Show("Выберите устройство в таблице!", "Внимание", "OK", "Information"); return }
+    
+    $ruleName = "HotspotBan_$($sel.IP)"
+    if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -RemoteAddress $sel.IP -Action Block | Out-Null
+        New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -RemoteAddress $sel.IP -Action Block | Out-Null
     }
+    [System.Windows.MessageBox]::Show("Доступ в интернет и локальную сеть для $($sel.IP) полностью заблокирован!", "Блокировка", "OK", "Warning")
+})
+
+$BtnUnban.Add_Click({
+    $sel = $GridClients.SelectedItem
+    if (-not $sel) {
+        Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        [System.Windows.MessageBox]::Show("Все блокировки клиентов сняты.", "Разблокировка", "OK", "Information")
+    } else {
+        Remove-NetFirewallRule -DisplayName "HotspotBan_$($sel.IP)" -ErrorAction SilentlyContinue
+        [System.Windows.MessageBox]::Show("Блокировка с устройства $($sel.IP) снята.", "Разблокировка", "OK", "Information")
+    }
+})
+
+$BtnToggle.Add_Click({
+    if ($manager.TetheringOperationalState -eq "On") { $null = $manager.StopTetheringAsync() }
+    else { Start-HotspotNonBlocking -ApplyConfig $false }
 })
 
 $BtnSave.Add_Click({
@@ -422,11 +482,8 @@ $BtnSave.Add_Click({
 $ChkAutoStart.Add_Checked({
     $exePath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
     $scriptPath = $MyInvocation.MyCommand.Path
-    if ($exePath -like "*ServerHotspotManager.exe") {
-        $action = New-ScheduledTaskAction -Execute $exePath -Argument "-Silent"
-    } elseif ($scriptPath) {
-        $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -Silent"
-    }
+    if ($exePath -like "*ServerHotspotManager.exe") { $action = New-ScheduledTaskAction -Execute $exePath -Argument "-Silent" }
+    elseif ($scriptPath) { $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -Silent" }
     if ($action) {
         $trigger = New-ScheduledTaskTrigger -AtStartup
         Register-ScheduledTask -TaskName "ServerHotspotAutoStart" -Action $action -Trigger $trigger -User "SYSTEM" -RunLevel Highest -Force | Out-Null
@@ -434,13 +491,15 @@ $ChkAutoStart.Add_Checked({
 })
 
 $ChkAutoStart.Add_Unchecked({
-Unregister-ScheduledTask -TaskName "ServerHotspotAutoStart" -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName "ServerHotspotAutoStart" -Confirm:$false -ErrorAction SilentlyContinue
 })
+
 $window.Add_Closed({
-$syncData.Running = $false
-$uiTimer.Stop()
-$bgPs.Dispose()
-$bgRunspace.Close()
+    $syncData.Running = $false
+    $uiTimer.Stop()
+    $bgPs.Dispose()
+    $bgRunspace.Close()
 })
+
 $null = $window.ShowDialog()
 
