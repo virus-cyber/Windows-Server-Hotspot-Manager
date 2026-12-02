@@ -51,7 +51,7 @@ if ($Silent) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows Server Wi-Fi Hotspot Manager" Height="680" Width="640"
+        Title="Windows Server Wi-Fi Hotspot Manager" Height="680" Width="940"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
         Background="#1E1E1E" Foreground="#FFFFFF" FontFamily="Segoe UI">
     <Window.Resources>
@@ -187,14 +187,14 @@ if ($Silent) {
                     <Setter Property="Padding" Value="8,6"/>
                 </Style>
             </DataGrid.ColumnHeaderStyle>
-<DataGrid.Columns>
-    <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="115"/>
-    <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="210"/>
-    <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="115"/>
-    <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="145"/>
-    <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="165"/>
-    <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
-</DataGrid.Columns>
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="115"/>
+                <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="210"/>
+                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="115"/>
+                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="145"/>
+                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="165"/>
+                <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
+              </DataGrid.Columns>
         </DataGrid>
 
         <!-- Кнопки управления выбранным клиентом -->
@@ -270,8 +270,6 @@ $bgPs = [powershell]::Create().AddScript({
         try {
             # Ищем интерфейс напрямую в IP-стеке по шлюзу 192.168.137.1 или по подсети APIPA (169.254)
             $gwIp = Get-NetIPAddress -IPAddress "192.168.137.1" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
-            
-            try { $hName = (([System.Net.Dns]::GetHostEntry($ip)).HostName) -replace "\.mshome\.net$", "" } catch {}
 
             if (-not $gwIp) {
                 # Если шлюз еще не назначен, ищем активный беспроводной интерфейс по имени
@@ -293,6 +291,15 @@ $bgPs = [powershell]::Create().AddScript({
 
             Import-Module NetTCPIP -ErrorAction SilentlyContinue
             if ($gwIp -and $gwIp.IPAddress -eq "192.168.137.1") {
+            
+                # Функция красивого форматирования байтов (КБ / МБ / ГБ)
+                function Format-BytesPretty($bytes) {
+                    if ($bytes -lt 0) { $bytes = 0 }
+                    if ($bytes -ge 1GB) { return "{0:N2} ГБ" -f ($bytes / 1GB) }
+                    elseif ($bytes -ge 1MB) { return "{0:N1} МБ" -f ($bytes / 1MB) }
+                    elseif ($bytes -ge 1KB) { return "{0:N0} КБ" -f ($bytes / 1KB) }
+                    else { return "$bytes Б" }
+                }
                 $idx = $gwIp.InterfaceIndex
                 $syncData.Speed = "Линк: Активен (Индекс $idx)"
                 $syncData.Bssid = "Интерфейс: $($gwIp.InterfaceAlias)"
@@ -300,7 +307,7 @@ $bgPs = [powershell]::Create().AddScript({
                 $stats = Get-NetAdapterStatistics -Name $gwIp.InterfaceAlias -IncludeHidden -ErrorAction SilentlyContinue
                 $totalRx = if ($stats) { $stats.ReceivedBytes } else { 0 }
                 $totalTx = if ($stats) { $stats.SentBytes } else { 0 }
-                $syncData.Traffic = "Скачано: $(Format-BytesPretty $totalRx)) МБ | Отдано: $(Format-BytesPretty $totalTx)) МБ"
+                $syncData.Traffic = "Скачано: $(Format-BytesPretty $totalRx) | Отдано: $(Format-BytesPretty $totalTx)"
                 
                 $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue)
                 $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" })
@@ -312,15 +319,6 @@ $bgPs = [powershell]::Create().AddScript({
                     $_.LinkLayerAddress -ne "00-00-00-00-00-00" -and
                     $_.LinkLayerAddress -ne ""
                 })
-
-                # Функция красивого форматирования байтов (КБ / МБ / ГБ)
-                function Format-BytesPretty($bytes) {
-                    if ($bytes -lt 0) { $bytes = 0 }
-                    if ($bytes -ge 1GB) { return "{0:N2} ГБ" -f ($bytes / 1GB) }
-                    elseif ($bytes -ge 1MB) { return "{0:N1} МБ" -f ($bytes / 1MB) }
-                    elseif ($bytes -ge 1KB) { return "{0:N0} КБ" -f ($bytes / 1KB) }
-                    else { return "$bytes Б" }
-                }
 
                 # Определение производителя / типа MAC-адреса
                 function Get-DeviceVendor($mac) {
