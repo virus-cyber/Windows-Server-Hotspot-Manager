@@ -182,7 +182,6 @@ if ($Silent) {
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="АППАРАТНЫЙ МОДУЛЬ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
                     <TextBlock x:Name="LblHwName" Text="Карта: Определение..." Margin="0,4,0,2" Foreground="#FFFFFF" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="LblHwDriver" Text="Драйвер: Н/Д" Foreground="#CCCCCC" FontSize="11"/>
                     <TextBlock x:Name="LblHwBands" Text="Диапазоны: 2.4 / 5 ГГц" Foreground="#81C784" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
@@ -213,11 +212,12 @@ if ($Silent) {
                 </Style>
             </DataGrid.ColumnHeaderStyle>
               <DataGrid.Columns>
-                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="115"/>
-                <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="210"/>
-                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="165"/>
-                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="145"/>
-                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="165"/>
+                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="110"/>
+                <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="200"/>
+                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="150"/>
+                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="125"/>
+                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="140"/>
+                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
               </DataGrid.Columns>
         </DataGrid>
@@ -255,7 +255,6 @@ try {
 
 $LblHwName = $window.FindName("LblHwName")
 $LblHwDriver = $window.FindName("LblHwDriver")
-$LblHwBands = $window.FindName("LblHwBands")
 $LblWidth = $window.FindName("LblWidth")
 $LblWanInfo = $window.FindName("LblWanInfo")
 
@@ -268,7 +267,6 @@ if ($physWifi) {
 $b24 = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::TwoPointFourGigahertz)) { "2.4 ГГц" } else { "" }
 $b5  = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::FiveGigahertz)) { "5 ГГц" } else { "" }
 $b6  = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz)) { "6 ГГц" } else { "" }
-$LblHwBands.Text = "Доступно: " + ((@($b24, $b5, $b6) | Where-Object {$_ -ne ""}) -join " • ")
 
 
 $StatusDot = $window.FindName("StatusDot")
@@ -437,6 +435,22 @@ $bgPs = [powershell]::Create().AddScript({
                 
                 $vStats = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -eq $idx}
                 $spdStr = if ($vStats -and $vStats.LinkSpeed) { $vStats.LinkSpeed } else { "Активен" }
+                
+                # Вычисляем ширину канала по скорости линка
+                $chWidth = "Авто"
+                if ($spdStr -match "([\d\.]+)\s*(Gbps|Mbps)") {
+                    $mbpsVal = [double]$Matches[1]
+                    if ($Matches[2] -eq "Gbps") { $mbpsVal = $mbpsVal * 1000 }
+                    if ($mbpsVal -gt 2882) { $chWidth = "320 МГц (Wi-Fi 7)" }
+                    elseif ($mbpsVal -gt 1441) { $chWidth = "160 МГц" }
+                    elseif ($mbpsVal -gt 600) { $chWidth = "80 МГц" }
+                    elseif ($mbpsVal -gt 200) { $chWidth = "40 МГц" }
+                    elseif ($mbpsVal -gt 0) { $chWidth = "20 МГц" }
+                }
+                
+                $syncData.Speed = "Линк: $spdStr (Индекс $idx)"
+                $syncData.WidthDetails = "Ширина канала: $chWidth"
+
                 $syncData.Speed = "Линк: $spdStr (Индекс $idx)"
                 $syncData.WidthDetails = "Шлюз: 192.168.137.1 | MTU: 1500"
                 # --- КОНЕЦ НОВОГО БЛОКА ---
@@ -517,7 +531,7 @@ $bgPs = [powershell]::Create().AddScript({
                                  else { "Ожидание ($($n.State))" }
 
                     $deviceCol = "$($hist.Name) ($mac)"
-                    "$ip|$deviceCol|$timeCol|$speedCol|$trafficCol|$statusStr"
+                     "$ip|$deviceCol|$timeCol|$chWidth|$speedCol|$trafficCol|$statusStr"
                 }
                 $syncData.ClientsRaw = ($rawRows -join ";")
             } else {
@@ -656,14 +670,15 @@ $uiTimer.Add_Tick({
     if ($syncData.ClientsRaw -ne "") {
         foreach ($row in ($syncData.ClientsRaw -split ";")) {
             $parts = $row -split "\|"
-            if ($parts.Count -eq 6) {
+            if ($parts.Count -eq 7) {
                 $uiList += [PSCustomObject]@{
-                    IP       = $parts[0]
-                    Device   = $parts[1]
-                    TimeInfo = $parts[2]
-                    Speed    = $parts[3]
-                    Traffic  = $parts[4]
-                    Status   = $parts[5]
+                    IP          = $parts[0]
+                    Device      = $parts[1]
+                    TimeInfo    = $parts[2]
+                    ChannelInfo = $parts[3]
+                    Speed       = $parts[4]
+                    Traffic     = $parts[5]
+                    Status      = $parts[6]
                 }
             }
         }
