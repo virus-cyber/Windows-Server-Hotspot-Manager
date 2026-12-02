@@ -908,18 +908,23 @@ $window.Add_Closing({
     }
 })
 
-# Полная очистка ресурсов при выходе
+# Полная очистка ресурсов и жесткое завершение процесса при выходе
 $window.Add_Closed({
     $pipeSync.Running = $false
-    if ($script:appMutex) { $script:appMutex.ReleaseMutex(); $script:appMutex.Dispose() }
     $syncData.Running = $false
     $uiTimer.Stop()
-    $notifyIcon.Visible = $false
-    $notifyIcon.Dispose()
-    $bgPs.Dispose()
-    $bgRunspace.Close()
+    if ($notifyIcon) {
+        $notifyIcon.Visible = $false
+        $notifyIcon.Dispose()
+    }
+    if ($script:appMutex) { 
+        try { $script:appMutex.ReleaseMutex() } catch {}
+        $script:appMutex.Dispose() 
+    }
     [System.Windows.Forms.Application]::ExitThread()
+    [Environment]::Exit(0)
 })
+
 
 # Слушатель сигнала от второй копии для разворачивания окна из трея
 $pipeSync = [hashtable]::Synchronized(@{ ShowRequested = $false; Running = $true })
