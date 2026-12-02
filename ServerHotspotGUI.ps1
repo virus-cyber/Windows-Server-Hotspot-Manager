@@ -375,6 +375,7 @@ $syncData = [hashtable]::Synchronized(@{
 $bgRunspace = [runspacefactory]::CreateRunspace()
 $bgRunspace.Open()
 $bgRunspace.SessionStateProxy.SetVariable("syncData", $syncData)
+
 $bgPs = [powershell]::Create().AddScript({
     Import-Module NetTCPIP -ErrorAction SilentlyContinue
     Import-Module NetAdapter -ErrorAction SilentlyContinue
@@ -409,25 +410,41 @@ $bgPs = [powershell]::Create().AddScript({
             default { return "Клиент Wi-Fi" }
         }
     }
-    
-# Асинхронный прием сигнала от второй копии без создания тяжелого Runspace (0 МБ лишней памяти)
-$script:pipeServer = New-Object System.IO.Pipes.NamedPipeServerStream("ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::In, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
-$script:pipeCallback = {
-    param($ar)
-    try {
-        $script:pipeServer.EndWaitForConnection($ar)
-        $reader = New-Object System.IO.StreamReader($script:pipeServer)
-        if ($reader.ReadLine() -eq "SHOW") {
-            $window.Dispatcher.Invoke([Action]{
-                $window.Show(); $window.WindowState = "Normal"; $window.Activate()
-            })
-        }
-        $script:pipeServer.Disconnect()
-        $null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
-    } catch {}
-}
-$null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
+        $dnsMap = @{}
+    function Update-DnsMap {
+        try {
+            $cache = Get-DnsClientCache -ErrorAction SilentlyContinue
+            foreach ($entry in $cache) {
+                if ($entry.Data -and $entry.Entry -and $entry.Type -eq 1) {
+                    $dnsMap[$entry.Data] = $entry.Entry.ToLower()
+                }
+            }
+        } catch {}
+    }
 
+    function Resolve-ServicePretty($extIp) {
+        if (-not $extIp -or $extIp -eq "0.0.0.0") { return "—" }
+        $raw = if ($dnsMap.ContainsKey($extIp)) { $dnsMap[$extIp] } else { "" }
+        if ($raw -eq "") {
+            try {
+                $task = [System.Net.Dns]::GetHostEntryAsync($extIp)
+                if ($task.Wait(100) -and $task.Result.HostName) {
+                    $raw = $task.Result.HostName.ToLower()
+                    $dnsMap[$extIp] = $raw
+                }
+            } catch {}
+        }
+        if ($raw -ne "") {
+            if ($raw -match "youtube|googlevideo|1e100\.net|google|ggpht") { return "YouTube / Google ($raw)" }
+            if ($raw -match "vk\.com|userapi|vkontakte|vk\.me") { return "ВКонтакте ($raw)" }
+            if ($raw -match "telegram|t\.me") { return "Telegram ($raw)" }
+            if ($raw -match "whatsapp|fbcdn|instagram|facebook") { return "WhatsApp / Meta ($raw)" }
+            if ($raw -match "yandex|ya\.ru") { return "Яндекс ($raw)" }
+            if ($raw -match "tiktok|byteoversea") { return "TikTok ($raw)" }
+            return $raw
+        }
+        return $extIp
+    }
 
     # Локальный словарь истории внутри самого фонового потока (работает в 10 раз быстрее и без конфликтов потоков!)
     $localHistory = @{}
@@ -572,7 +589,6 @@ $null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
                         $uSites[$siteCol].Endpoint = $epStr
                     }
                 }
-
 
                     # Формируем компактную строку журнала для передачи в UI (сортируем по последнему обращению)
                     $logLines = foreach ($k in $uSites.Keys) {
@@ -797,12 +813,6 @@ $uiTimer.Add_Tick({
             if ($item.IP -eq $selectedIp) { $GridClients.SelectedItem = $item; break }
         }
     }
-    if ($pipeSync.ShowRequested) {
-        $pipeSync.ShowRequested = $false
-        $window.Show()
-        $window.WindowState = "Normal"
-        $window.Activate()
-    }
 
     # Обновление текста подсказки в трее (внутри таймера!)
     if ($notifyIcon) {
@@ -857,7 +867,6 @@ $BtnKick.Add_Click({
 
     [System.Windows.MessageBox]::Show("Устройство $targetIp отключено от Wi-Fi (сброс сессии на 8 сек).", "Клиент отключен", "OK", "Information")
 })
-
 
 $BtnBan.Add_Click({
     $sel = $GridClients.SelectedItem
@@ -1042,7 +1051,7 @@ $window.Add_StateChanged({
 
 # Полная очистка ресурсов и жесткое завершение процесса при закрытии на крестик (X) или выходе из трея
 $window.Add_Closed({
-    $pipeSync.Running = $false
+    if ($script:pipeServer) { try { $script:pipeServer.Dispose() } catch {} }
     $syncData.Running = $false
     $uiTimer.Stop()
     if ($notifyIcon) {
@@ -1057,13 +1066,7 @@ $window.Add_Closed({
     [Environment]::Exit(0)
 })
 
-# Слушатель сигнала от второй копии для разворачивания окна из трея
-$pipeSync = [hashtable]::Synchronized(@{ ShowRequested = $false; Running = $true })
-
-$pipeRunspace.Open()
-$pipeRunspace.SessionStateProxy.SetVariable("pipeSync", $pipeSync)
-
-# Асинхронный прием сигнала от второй копии без создания тяжелого Runspace (0 МБ лишней памяти)
+# Асинхронный прием сигнала от второй копии без создания тяжелого Runspace
 $script:pipeServer = New-Object System.IO.Pipes.NamedPipeServerStream("ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::In, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
 $script:pipeCallback = {
     param($ar)
@@ -1080,3 +1083,7 @@ $script:pipeCallback = {
     } catch {}
 }
 $null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
+
+# Показываем окно и запускаем нативный цикл сообщений Windows
+$window.Show()
+[System.Windows.Forms.Application]::Run()
