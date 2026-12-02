@@ -298,13 +298,43 @@ $bgRunspace = [runspacefactory]::CreateRunspace()
 $bgRunspace.Open()
 $bgRunspace.SessionStateProxy.SetVariable("syncData", $syncData)
 $bgPs = [powershell]::Create().AddScript({
+    Import-Module NetTCPIP -ErrorAction SilentlyContinue
+    Import-Module NetAdapter -ErrorAction SilentlyContinue
+
+    function Format-BytesPretty($bytes) {
+        if ($bytes -lt 0) { $bytes = 0 }
+        if ($bytes -ge 1GB) { return "{0:N2} ГБ" -f ($bytes / 1GB) }
+        elseif ($bytes -ge 1MB) { return "{0:N1} МБ" -f ($bytes / 1MB) }
+        elseif ($bytes -ge 1KB) { return "{0:N0} КБ" -f ($bytes / 1KB) }
+        else { return "$bytes Б" }
+    }
+
+    function Format-SpeedPretty($bytesPerSec) {
+        if ($bytesPerSec -le 512) { return "0 КБ/с" }
+        $mbps = ($bytesPerSec * 8) / 1MB
+        if ($mbps -ge 1) { return "{0:N1} Мбит/с" -f $mbps }
+        else { return "{0:N0} КБ/с" -f ($bytesPerSec / 1KB) }
+    }
+
+    function Get-DeviceVendor($mac) {
+        $clean = $mac -replace "[:-]", ""
+        if ($clean.Length -lt 6) { return "Устройство" }
+        $secondChar = $clean.Substring(1,1).ToUpper()
+        if ($secondChar -in @("2","6","A","E")) { return "Смартфон (Private MAC)" }
+        $oui = $clean.Substring(0,6).ToUpper()
+        switch -Regex ($oui) {
+            "^(0017F2|D0034B|F01898|3C22FB|A483E7|88665A)" { return "Apple" }
+            "^(0012FB|001599|28395E|5001BB|8425DB|BC1485)" { return "Samsung" }
+            "^(009EC8|14F65A|286C07|640980|7811DC|F8A45F)" { return "Xiaomi" }
+            "^(001B21|001E64|3C970E|6805CA|8086F2|A4C3F0)" { return "Intel PC" }
+            default { return "Клиент Wi-Fi" }
+        }
+    }
+
     while ($syncData.Running) {
         try {
-            # Ищем интерфейс напрямую в IP-стеке по шлюзу 192.168.137.1 или по подсети APIPA (169.254)
             $gwIp = Get-NetIPAddress -IPAddress "192.168.137.1" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
-
             if (-not $gwIp) {
-                # Если шлюз еще не назначен, ищем активный беспроводной интерфейс по имени
                 $gwIp = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceAlias -like "*Беспроводная*" -or $_.InterfaceAlias -like "*Wi-Fi*" -or $_.InterfaceAlias -like "*Local Area Connection*"} | Where-Object {$_.IPAddress -like "169.254.*"} | Select-Object -First 1
             }
 
@@ -315,9 +345,9 @@ $bgPs = [powershell]::Create().AddScript({
                 New-NetIPAddress -InterfaceIndex $idx -IPAddress 192.168.137.1 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
                 $wanIdx = $syncData.SelectedWanIndex
                 if ($wanIdx -gt 0) {
-                     Set-NetIPInterface -InterfaceIndex $wanIdx -Forwarding Enabled -ErrorAction SilentlyContinue
-               } else {
-                     Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -ne $idx} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
+                    Set-NetIPInterface -InterfaceIndex $wanIdx -Forwarding Enabled -ErrorAction SilentlyContinue
+                } else {
+                    Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -ne $idx} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
                 }
                 Get-NetConnectionProfile -InterfaceIndex $idx -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
                 if (-not (Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue)) {
@@ -325,24 +355,14 @@ $bgPs = [powershell]::Create().AddScript({
                 }
             }
 
-            Import-Module NetTCPIP -ErrorAction SilentlyContinue
             if ($gwIp -and $gwIp.IPAddress -eq "192.168.137.1") {
-            
-                # Функция красивого форматирования байтов (КБ / МБ / ГБ)
-                function Format-BytesPretty($bytes) {
-                    if ($bytes -lt 0) { $bytes = 0 }
-                    if ($bytes -ge 1GB) { return "{0:N2} ГБ" -f ($bytes / 1GB) }
-                    elseif ($bytes -ge 1MB) { return "{0:N1} МБ" -f ($bytes / 1MB) }
-                    elseif ($bytes -ge 1KB) { return "{0:N0} КБ" -f ($bytes / 1KB) }
-                    else { return "$bytes Б" }
-                }
                 $idx = $gwIp.InterfaceIndex
                 $syncData.Speed = "Линк: Активен (Индекс $idx)"
                 $syncData.Bssid = "Интерфейс: $($gwIp.InterfaceAlias)"
                 
                 $stats = Get-NetAdapterStatistics -Name $gwIp.InterfaceAlias -IncludeHidden -ErrorAction SilentlyContinue
-                $totalRx = if ($stats) { $stats.ReceivedBytes } else { 0 }
-                $totalTx = if ($stats) { $stats.SentBytes } else { 0 }
+                $totalRx = if ($stats) { [double]$stats.ReceivedBytes } else { 0.0 }
+                $totalTx = if ($stats) { [double]$stats.SentBytes } else { 0.0 }
                 $syncData.Traffic = "Скачано: $(Format-BytesPretty $totalRx) | Отдано: $(Format-BytesPretty $totalTx)"
                 
                 $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue)
@@ -356,44 +376,17 @@ $bgPs = [powershell]::Create().AddScript({
                     $_.LinkLayerAddress -ne ""
                 })
 
-                # Определение производителя / типа MAC-адреса
-                function Get-DeviceVendor($mac) {
-                    $clean = $mac -replace "[:-]", ""
-                    if ($clean.Length -lt 6) { return "Устройство" }
-                    # Проверка на локально администрируемый (рандомный) MAC (iOS/Android Privacy)
-                    $secondChar = $clean.Substring(1,1).ToUpper()
-                    if ($secondChar -in @("2","6","A","E")) { return "Смартфон (Private MAC)" }
-                    $oui = $clean.Substring(0,6).ToUpper()
-                    switch -Regex ($oui) {
-                        "^(0017F2|D0034B|F01898|3C22FB|A483E7|88665A)" { return "Apple" }
-                        "^(0012FB|001599|28395E|5001BB|8425DB|BC1485)" { return "Samsung" }
-                        "^(009EC8|14F65A|286C07|640980|7811DC|F8A45F)" { return "Xiaomi" }
-                        "^(001B21|001E64|3C970E|6805CA|8086F2|A4C3F0)" { return "Intel PC" }
-                        default { return "Клиент Wi-Fi" }
-                    }
-                }
-
-                function Format-SpeedPretty($bytesPerSec) {
-                    if ($bytesPerSec -le 512) { return "0 КБ/с" }
-                    $mbps = ($bytesPerSec * 8) / 1MB
-                    if ($mbps -ge 1) { return "{0:N1} Мбит/с" -f $mbps }
-                    else { return "{0:N0} КБ/с" -f ($bytesPerSec / 1KB) }
-                }
-                
                 $now = Get-Date
-                # Считаем суммарную активность (количество активных NAT-сессий) всех клиентов в эту секунду
                 $clientSessions = @{}
                 $totalActiveWeight = 0
                 foreach ($n in $neighbors) {
                     $ip = $n.IPAddress
                     $sCount = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip}).Count
-                    # Если сессий 0, но статус Reachable (идет локальный пинг/ARP), даем минимальный вес 1, иначе 0
                     $weight = if ($sCount -gt 0) { $sCount } elseif ($n.State -eq "Reachable") { 1 } else { 0 }
                     $clientSessions[$ip] = @{ Count = $sCount; Weight = $weight }
                     $totalActiveWeight += $weight
                 }
 
-                # Считаем, сколько байт прошло через адаптер с прошлого замера
                 if (-not $syncData.ContainsKey("LastAdapterRx")) {
                     $syncData.LastAdapterRx = $totalRx
                     $syncData.LastAdapterTx = $totalTx
@@ -428,20 +421,16 @@ $bgPs = [powershell]::Create().AddScript({
                     $hist = $syncData.ClientHistory[$ip]
                     $cInfo = $clientSessions[$ip]
 
-                    # Начисляем трафик и скорость только этому клиенту пропорционально его активным соединениям
                     if ($totalActiveWeight -gt 0 -and $cInfo.Weight -gt 0 -and $dt -gt 0.2) {
                         $share = $cInfo.Weight / $totalActiveWeight
                         $myDeltaDown = $deltaDown * $share
                         $myDeltaUp   = $deltaUp * $share
-                        
                         $hist.DownBytes += $myDeltaDown
                         $hist.UpBytes   += $myDeltaUp
-                        
                         $spdDownBytes = $myDeltaDown / $dt
                         $spdUpBytes   = $myDeltaUp / $dt
                     } else {
-                        $spdDownBytes = 0
-                        $spdUpBytes   = 0
+                        $spdDownBytes = 0; $spdUpBytes = 0
                     }
 
                     $speedCol = "↓ $(Format-SpeedPretty $spdDownBytes)  ↑ $(Format-SpeedPretty $spdUpBytes)"
@@ -460,7 +449,6 @@ $bgPs = [powershell]::Create().AddScript({
                     "$ip|$deviceCol|$timeCol|$speedCol|$trafficCol|$statusStr"
                 }
                 $syncData.ClientsRaw = ($rawRows -join ";")
-
             } else {
                 $syncData.ClientsRaw = ""
             }
@@ -471,6 +459,7 @@ $bgPs = [powershell]::Create().AddScript({
         Start-Sleep -Milliseconds 1200
     }
 })
+
 $bgPs.Runspace = $bgRunspace
 $bgHandle = $bgPs.BeginInvoke()
 
@@ -479,7 +468,32 @@ function Start-HotspotNonBlocking {
     param([bool]$ApplyConfig = $false)
     if ($script:isBusy) { return }
     
-    $cfg = $manager.GetCurrentAccessPointConfiguration()
+    # Если нажата кнопка "Применить", сначала переключаем источник интернета (WAN) и лимит клиентов
+    if ($ApplyConfig) {
+        if ($CmbWan.SelectedItem) {
+            $wanIdx = [int]$CmbWan.SelectedItem.Tag
+            $syncData.SelectedWanIndex = $wanIdx
+            $wanGuid = (Get-NetAdapter -InterfaceIndex $wanIdx -ErrorAction SilentlyContinue).InterfaceGuid
+            if ($wanGuid) {
+                $newProfile = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]::GetConnectionProfiles() | Where-Object {$_.NetworkAdapter.NetworkAdapterId -eq $wanGuid}
+                if ($newProfile) {
+                    $script:profile = $newProfile
+                    $script:manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]::CreateFromConnectionProfile($script:profile)
+                }
+            }
+        }
+
+        $newMax = 8
+        if ([int]::TryParse($TxtMaxClients.Text, [ref]$newMax)) {
+            $newMax = [math]::Max(1, [math]::Min(32, $newMax))
+            $TxtMaxClients.Text = "$newMax"
+            $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings"
+            if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+            Set-ItemProperty -Path $regPath -Name "WifiMaxPeerCount" -Value $newMax -Type DWord -Force
+        }
+    }
+
+    $cfg = $script:manager.GetCurrentAccessPointConfiguration()
     if ($ApplyConfig) {
         $targetBand = switch ($CmbBand.SelectedIndex) {
             1 { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::FiveGigahertz }
@@ -506,21 +520,6 @@ function Start-HotspotNonBlocking {
     $StatusDot.Fill = "#FFC107"
     $StatusText.Text = "Остановка старой сессии..."
 
-    if ($ApplyConfig) {
-       # Сохраняем выбранный индекс WAN-интерфейса
-       if ($CmbWan.SelectedItem) { $syncData.SelectedWanIndex = [int]$CmbWan.SelectedItem.Tag }
-
-       # Применяем лимит пользователей (от 1 до 32)
-       $newMax = 8
-       if ([int]::TryParse($TxtMaxClients.Text, [ref]$newMax)) {
-          $newMax = [math]::Max(1, [math]::Min(32, $newMax))
-          $TxtMaxClients.Text = "$newMax"
-          $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings"
-          if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
-          Set-ItemProperty -Path $regPath -Name "WifiMaxPeerCount" -Value $newMax -Type DWord -Force
-       }
-    }
-
     $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
     $stepTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
     $stepTimer.Tag = @{ Step = 0; Config = $cfg; RestartSvc = $ApplyConfig }
@@ -530,7 +529,7 @@ function Start-HotspotNonBlocking {
         $state.Step++
         switch ($state.Step) {
             1 { 
-                $null = $manager.StopTetheringAsync()
+                $null = $script:manager.StopTetheringAsync()
                 if ($state.RestartSvc) { 
                     Restart-Service icssvc -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue 
                 }
@@ -538,13 +537,13 @@ function Start-HotspotNonBlocking {
             }
             2 { 
                 if ($state.RestartSvc) {
-                    $script:manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]::CreateFromConnectionProfile($profile)
+                    $script:manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]::CreateFromConnectionProfile($script:profile)
                 }
-                $null = $manager.ConfigureAccessPointAsync($state.Config)
+                $null = $script:manager.ConfigureAccessPointAsync($state.Config)
                 $StatusText.Text = "Запуск радиомодуля..." 
             }
             3 { 
-                $null = $manager.StartTetheringAsync()
+                $null = $script:manager.StartTetheringAsync()
                 $StatusText.Text = "Настройка шлюза и NAT..." 
             }
             4 {
