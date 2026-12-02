@@ -313,7 +313,7 @@ $bgPs = [powershell]::Create().AddScript({
                                  elseif ($sessCount -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($sessCount соед.)" }
                                  else { "Ожидание" }
 
-                    [PSCustomObject]@{
+                    @{
                         IP          = $ip
                         MAC         = $n.LinkLayerAddress
                         ConnectedAt = $hist.Time
@@ -425,7 +425,17 @@ $uiTimer.Add_Tick({
     $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
     
     $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
-    $GridClients.ItemsSource = $syncData.Clients
+    $uiList = foreach ($c in $syncData.Clients) {
+      [PSCustomObject]@{
+        IP          = $c.IP
+        MAC         = $c.MAC
+        ConnectedAt = $c.ConnectedAt
+        Traffic     = $c.Traffic
+        Status      = $c.Status
+      }
+    }
+    $GridClients.ItemsSource = @($uiList)
+
     if ($selectedIp) {
         foreach ($item in $GridClients.Items) {
             if ($item.IP -eq $selectedIp) { $GridClients.SelectedItem = $item; break }
