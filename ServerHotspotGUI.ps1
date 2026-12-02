@@ -378,6 +378,7 @@ $bgRunspace.SessionStateProxy.SetVariable("syncData", $syncData)
 $bgPs = [powershell]::Create().AddScript({
     Import-Module NetTCPIP -ErrorAction SilentlyContinue
     Import-Module NetAdapter -ErrorAction SilentlyContinue
+    Import-Module DnsClient -ErrorAction SilentlyContinue
 
     function Format-BytesPretty($bytes) {
         if ($bytes -lt 0) { $bytes = 0 }
@@ -787,7 +788,7 @@ $uiTimer.Add_Tick({
         }
     }
     $count = [math]::Max($script:manager.ClientCount, $uiList.Count)
-    $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
+    $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($script:manager.MaxClientCount))"
     
     $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
     $GridClients.ItemsSource = $uiList
@@ -1079,7 +1080,3 @@ $script:pipeCallback = {
     } catch {}
 }
 $null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
-
-# Показываем окно и запускаем нативный цикл сообщений Windows для идеальной работы трея
-$window.Show()
-[System.Windows.Forms.Application]::Run()
