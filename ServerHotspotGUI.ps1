@@ -249,23 +249,33 @@ $bgRunspace.SessionStateProxy.SetVariable("syncData", $syncData)
 $bgPs = [powershell]::Create().AddScript({
     while ($syncData.Running) {
         try {
-            $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {($_.InterfaceDescription -like "*Virtual Adapter*" -or $_.InterfaceDescription -like "*#3*" -or $_.InterfaceDescription -like "*#4*") -and $_.Status -eq "Up"} | Select-Object -First 1
+            # Ищем интерфейс напрямую в IP-стеке по шлюзу 192.168.137.1 или по подсети APIPA (169.254)
+            $gwIp = Get-NetIPAddress -IPAddress "192.168.137.1" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
             
-            if ($syncData.ForceNetSetup -and $vWifi) {
+            if (-not $gwIp) {
+                # Если шлюз еще не назначен, ищем активный беспроводной интерфейс по имени
+                $gwIp = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceAlias -like "*Беспроводная*" -or $_.InterfaceAlias -like "*Wi-Fi*" -or $_.InterfaceAlias -like "*Local Area Connection*"} | Where-Object {$_.IPAddress -like "169.254.*"} | Select-Object -First 1
+            }
+
+            if ($syncData.ForceNetSetup -and $gwIp) {
                 $syncData.ForceNetSetup = $false
-                Remove-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
-                New-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -IPAddress 192.168.137.1 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
-                Set-NetIPInterface -InterfaceIndex $vWifi.InterfaceIndex -Forwarding Enabled -ErrorAction SilentlyContinue
-                Get-NetAdapter | Where-Object {$_.Status -eq "Up" -and $_.InterfaceIndex -ne $vWifi.InterfaceIndex} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
-                Get-NetConnectionProfile -InterfaceIndex $vWifi.InterfaceIndex -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
+                $idx = $gwIp.InterfaceIndex
+                Remove-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
+                New-NetIPAddress -InterfaceIndex $idx -IPAddress 192.168.137.1 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
+                Set-NetIPInterface -InterfaceIndex $idx -Forwarding Enabled -ErrorAction SilentlyContinue
+                Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -ne $idx} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
+                Get-NetConnectionProfile -InterfaceIndex $idx -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
                 if (-not (Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue)) {
                     New-NetNat -Name "WiFiHotspotNAT" -InternalIPInterfaceAddressPrefix 192.168.137.0/24 -ErrorAction SilentlyContinue | Out-Null
                 }
             }
-            if ($vWifi) {
-                $syncData.Speed = "Линк: $($vWifi.LinkSpeed)"
-                $syncData.Bssid = "Адаптер: $($vWifi.Name) ($($vWifi.MacAddress))"
-                $stats = Get-NetAdapterStatistics -Name $vWifi.Name -IncludeHidden -ErrorAction SilentlyContinue
+
+            if ($gwIp -and $gwIp.IPAddress -eq "192.168.137.1") {
+                $idx = $gwIp.InterfaceIndex
+                $syncData.Speed = "Линк: Активен (Индекс $idx)"
+                $syncData.Bssid = "Интерфейс: $($gwIp.InterfaceAlias)"
+                
+                $stats = Get-NetAdapterStatistics -Name $gwIp.InterfaceAlias -IncludeHidden -ErrorAction SilentlyContinue
                 $totalRx = if ($stats) { $stats.ReceivedBytes } else { 0 }
                 $totalTx = if ($stats) { $stats.SentBytes } else { 0 }
                 $syncData.Traffic = "Скачано: $([math]::Round($totalRx/1MB, 2)) МБ | Отдано: $([math]::Round($totalTx/1MB, 2)) МБ"
@@ -273,7 +283,8 @@ $bgPs = [powershell]::Create().AddScript({
                 $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue)
                 $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" })
 
-                $neighbors = @(Get-NetNeighbor -InterfaceIndex $vWifi.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+                # Ищем всех клиентов в подсети 192.168.137.x напрямую по индексу интерфейса
+                $neighbors = @(Get-NetNeighbor -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
                     $_.IPAddress -like "192.168.137.*" -and 
                     $_.IPAddress -ne "192.168.137.1" -and 
                     $_.IPAddress -ne "192.168.137.255" -and 
@@ -312,8 +323,8 @@ $bgPs = [powershell]::Create().AddScript({
                 }
                 $syncData.Clients = @($clientList)
             } else {
-                $syncData.Speed = "Линк: Нет активного интерфейса"
-                $syncData.Bssid = "MAC: Ожидание запуска"
+                $syncData.Speed = "Линк: Ожидание шлюза"
+                $syncData.Bssid = "Интерфейс: Не активен"
                 $syncData.Clients = @()
             }
 
