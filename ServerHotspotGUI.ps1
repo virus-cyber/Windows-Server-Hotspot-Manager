@@ -215,7 +215,15 @@ if ($Silent) {
                 <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="110"/>
                 <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="200"/>
                 <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="150"/>
-                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="115 HorizontalContentAlignment="Center""/>
+                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="125">
+                   <DataGridTextColumn.ElementStyle>
+                     <Style TargetType="TextBlock">
+                       <Setter Property="HorizontalAlignment" Value="Center"/>
+                       <Setter Property="VerticalAlignment" Value="Center"/>
+                     </Style>
+                   </DataGridTextColumn.ElementStyle>
+                 </DataGridTextColumn>
+
                 <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="140"/>
                 <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
