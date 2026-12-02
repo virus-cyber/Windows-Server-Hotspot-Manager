@@ -899,22 +899,21 @@ $window.Add_StateChanged({
     }
 })
 
-# Сворачивание в трей при нажатии на крестик (X), если не нажат "Полный выход"
-$window.Add_Closing({
-    param($sender, $e)
-    if (-not $script:allowExit) {
-        $e.Cancel = $true
-        $window.Hide()
+# Полная очистка ресурсов и жесткое завершение процесса при закрытии на крестик (X) или выходе из трея
+$window.Add_Closed({
+    $pipeSync.Running = $false
+    $syncData.Running = $false
+    $uiTimer.Stop()
+    if ($notifyIcon) {
+        $notifyIcon.Visible = $false
+        $notifyIcon.Dispose()
     }
-})
-
-# Сворачивание в трей при нажатии на крестик (X), если не нажат "Полный выход"
-$window.Add_Closing({
-    param($sender, $e)
-    if (-not $script:allowExit) {
-        $e.Cancel = $true
-        $window.Hide()
+    if ($script:appMutex) { 
+        try { $script:appMutex.ReleaseMutex() } catch {}
+        $script:appMutex.Dispose() 
     }
+    [System.Windows.Forms.Application]::ExitThread()
+    [Environment]::Exit(0)
 })
 
 # Слушатель сигнала от второй копии для разворачивания окна из трея
