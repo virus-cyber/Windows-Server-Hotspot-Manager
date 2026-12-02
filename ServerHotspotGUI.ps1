@@ -409,34 +409,24 @@ $bgPs = [powershell]::Create().AddScript({
         }
     }
     
-    $dnsCache = @{}
-    function Resolve-ServicePretty($extIp) {
-        if (-not $extIp -or $extIp -eq "0.0.0.0") { return "—" }
-        if ($dnsCache.ContainsKey($extIp)) { return $dnsCache[$extIp] }
-        $hostName = $extIp
-        try {
-            $task = [System.Net.Dns]::GetHostEntryAsync($extIp)
-            if ($task.Wait(150) -and $task.Result.HostName) {
-                $raw = $task.Result.HostName.ToLower()
-                if ($raw -match "1e100\.net|google|youtube|ggpht") { $hostName = "YouTube / Google" }
-                elseif ($raw -match "vk\.com|userapi|vkontakte|mail\.ru") { $hostName = "VK / Mail.ru" }
-                elseif ($raw -match "telegram|t\.me") { $hostName = "Telegram" }
-                elseif ($raw -match "whatsapp|fbcdn|instagram|facebook") { $hostName = "WhatsApp / Meta" }
-                elseif ($raw -match "yandex|ya\.ru") { $hostName = "Яндекс" }
-                elseif ($raw -match "tiktok|byteoversea") { $hostName = "TikTok" }
-                elseif ($raw -match "cloudflare") { $hostName = "Cloudflare" }
-                elseif ($raw -match "amazonaws|cloudfront") { $hostName = "AWS Cloud" }
-                elseif ($raw -match "apple|icloud") { $hostName = "Apple / iCloud" }
-                elseif ($raw -match "microsoft|msedge|windows") { $hostName = "Microsoft" }
-                else {
-                    $parts = $raw -split "\."
-                    if ($parts.Count -ge 2) { $hostName = "$($parts[-2]).$($parts[-1])" } else { $hostName = $raw }
-                }
-            }
-        } catch {}
-        $dnsCache[$extIp] = $hostName
-        return $hostName
-    }
+# Асинхронный прием сигнала от второй копии без создания тяжелого Runspace (0 МБ лишней памяти)
+$script:pipeServer = New-Object System.IO.Pipes.NamedPipeServerStream("ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::In, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
+$script:pipeCallback = {
+    param($ar)
+    try {
+        $script:pipeServer.EndWaitForConnection($ar)
+        $reader = New-Object System.IO.StreamReader($script:pipeServer)
+        if ($reader.ReadLine() -eq "SHOW") {
+            $window.Dispatcher.Invoke([Action]{
+                $window.Show(); $window.WindowState = "Normal"; $window.Activate()
+            })
+        }
+        $script:pipeServer.Disconnect()
+        $null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
+    } catch {}
+}
+$null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
+
 
     # Локальный словарь истории внутри самого фонового потока (работает в 10 раз быстрее и без конфликтов потоков!)
     $localHistory = @{}
@@ -554,36 +544,34 @@ $bgPs = [powershell]::Create().AddScript({
                     }
                     $uSites = $localSiteStats[$ip]
 
-                    $userSessions = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip})
-                    $webSessions = @($userSessions | Where-Object {$_.ExternalDestinationPort -in @(443, 80)})
-                    if ($webSessions.Count -eq 0) { $webSessions = $userSessions }
+                Update-DnsMap
+                # Универсальное чтение IP назначения из NetNatSession (независимо от версии Windows)
+                $userSessions = @($natSessions | Where-Object { $_.InternalIPAddress -eq $ip })
+                
+                $siteCol = "—"
+                if ($userSessions.Count -gt 0) {
+                    $lastSess = $userSessions | Select-Object -Last 1
+                    # Поддержка обоих вариантов названия свойства в PowerShell
+                    $extIp = if ($lastSess.ExternalDestinationAddress) { $lastSess.ExternalDestinationAddress } elseif ($lastSess.DestinationAddress) { $lastSess.DestinationAddress } else { $lastSess.RemoteAddress }
+                    $extPort = if ($lastSess.ExternalDestinationPort) { $lastSess.ExternalDestinationPort } elseif ($lastSess.DestinationPort) { $lastSess.DestinationPort } else { $lastSess.RemotePort }
+                    
+                    $siteCol = Resolve-ServicePretty $extIp
+                    $proto = if ($lastSess.Protocol -eq 6) { "TCP" } elseif ($lastSess.Protocol -eq 17) { "UDP" } else { "$($lastSess.Protocol)" }
+                    $epStr = "${extIp}:${extPort} ($proto)"
+                    $timeNowStr = $now.ToString("dd.MM HH:mm:ss")
 
-                    $siteCol = "—"
-                    if ($webSessions.Count -gt 0) {
-                        $lastSess = $webSessions | Select-Object -Last 1
-                        $siteCol = Resolve-ServicePretty $lastSess.ExternalDestinationAddress
-                        $proto = if ($lastSess.Protocol -eq 6) { "TCP" } elseif ($lastSess.Protocol -eq 17) { "UDP" } else { "$($lastSess.Protocol)" }
-                        $epStr = "$($lastSess.ExternalDestinationAddress):$($lastSess.ExternalDestinationPort) ($proto)"
-                        $timeNowStr = $now.ToString("dd.MM HH:mm:ss")
+                    $siteDeltaBytes = if ($dt -gt 0.2 -and $totalActiveWeight -gt 0) { ($deltaDown + $deltaUp) * ($cInfo.Weight / $totalActiveWeight) } else { 0 }
 
-                        # Распределяем скачанный за этот тик трафик клиента на активный сайт
-                        $siteDeltaBytes = if ($dt -gt 0.2 -and $totalActiveWeight -gt 0) { ($deltaDown + $deltaUp) * ($cInfo.Weight / $totalActiveWeight) } else { 0 }
-
-                        if (-not $uSites.ContainsKey($siteCol)) {
-                            $uSites[$siteCol] = @{
-                                FirstTime = $timeNowStr
-                                LastTime  = $timeNowStr
-                                Bytes     = [double]$siteDeltaBytes
-                                Hits      = 1
-                                Endpoint  = $epStr
-                            }
-                        } else {
-                            $uSites[$siteCol].LastTime = $timeNowStr
-                            $uSites[$siteCol].Bytes   += [double]$siteDeltaBytes
-                            $uSites[$siteCol].Hits    += 1
-                            $uSites[$siteCol].Endpoint = $epStr
-                        }
+                    if (-not $uSites.ContainsKey($siteCol)) {
+                        $uSites[$siteCol] = @{ FirstTime = $timeNowStr; LastTime = $timeNowStr; Bytes = [double]$siteDeltaBytes; Hits = 1; Endpoint = $epStr }
+                    } else {
+                        $uSites[$siteCol].LastTime = $timeNowStr
+                        $uSites[$siteCol].Bytes   += [double]$siteDeltaBytes
+                        $uSites[$siteCol].Hits    += 1
+                        $uSites[$siteCol].Endpoint = $epStr
                     }
+                }
+
 
                     # Формируем компактную строку журнала для передачи в UI (сортируем по последнему обращению)
                     $logLines = foreach ($k in $uSites.Keys) {
@@ -648,15 +636,6 @@ $bgPs = [powershell]::Create().AddScript({
 
             $nat = Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue
             $syncData.Nat = if ($nat) { "NAT Активен (192.168.137.1)" } else { "NAT Отключен" }
-        } catch {}
-        
-        # Принудительная очистка памяти .NET для удержания ОЗУ в пределах 40-60 МБ
-        [System.GC]::Collect()
-        [System.GC]::WaitForPendingFinalizers()
-        try {
-            $proc = [System.Diagnostics.Process]::GetCurrentProcess()
-            $proc.MinWorkingSet = [IntPtr]1048576
-            $proc.MaxWorkingSet = [IntPtr]52428800
         } catch {}
         Start-Sleep -Milliseconds 1200
     }
@@ -1079,22 +1058,27 @@ $window.Add_Closed({
 
 # Слушатель сигнала от второй копии для разворачивания окна из трея
 $pipeSync = [hashtable]::Synchronized(@{ ShowRequested = $false; Running = $true })
-$pipeRunspace = [runspacefactory]::CreateRunspace()
+
 $pipeRunspace.Open()
 $pipeRunspace.SessionStateProxy.SetVariable("pipeSync", $pipeSync)
-$pipePs = [powershell]::Create().AddScript({
-    while ($pipeSync.Running) {
-        try {
-            $pipeServer = New-Object System.IO.Pipes.NamedPipeServerStream("ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::In)
-            $pipeServer.WaitForConnection()
-            $reader = New-Object System.IO.StreamReader($pipeServer)
-            if ($reader.ReadLine() -eq "SHOW") { $pipeSync.ShowRequested = $true }
-            $pipeServer.Dispose()
-        } catch { Start-Sleep -Milliseconds 500 }
-    }
-})
-$pipePs.Runspace = $pipeRunspace
-$null = $pipePs.BeginInvoke()
+
+# Асинхронный прием сигнала от второй копии без создания тяжелого Runspace (0 МБ лишней памяти)
+$script:pipeServer = New-Object System.IO.Pipes.NamedPipeServerStream("ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::In, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous)
+$script:pipeCallback = {
+    param($ar)
+    try {
+        $script:pipeServer.EndWaitForConnection($ar)
+        $reader = New-Object System.IO.StreamReader($script:pipeServer)
+        if ($reader.ReadLine() -eq "SHOW") {
+            $window.Dispatcher.Invoke([Action]{
+                $window.Show(); $window.WindowState = "Normal"; $window.Activate()
+            })
+        }
+        $script:pipeServer.Disconnect()
+        $null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
+    } catch {}
+}
+$null = $script:pipeServer.BeginWaitForConnection($script:pipeCallback, $null)
 
 # Показываем окно и запускаем нативный цикл сообщений Windows для идеальной работы трея
 $window.Show()
