@@ -111,12 +111,14 @@ if ($Silent) {
 
         <Border Grid.Row="1" Background="#252526" CornerRadius="8" Padding="15" Margin="0,0,0,12">
             <StackPanel>
-                <TextBlock Text="ПАРАМЕТРЫ СЕТИ (WPA2 / WPA3)" FontSize="12" Foreground="#9E9E9E" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                <TextBlock Text="ПАРАМЕТРЫ СЕТИ И МАРШРУТИЗАЦИИ" FontSize="12" Foreground="#9E9E9E" FontWeight="SemiBold" Margin="0,0,0,8"/>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="15"/>
+                        <ColumnDefinition Width="12"/>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="1.2*"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0">
                         <TextBlock Text="Имя сети (SSID)" Foreground="#CCCCCC" Margin="0,0,0,4"/>
@@ -126,14 +128,20 @@ if ($Silent) {
                         <TextBlock Text="Пароль (мин. 8 символов)" Foreground="#CCCCCC" Margin="0,0,0,4"/>
                         <TextBox x:Name="TxtPass"/>
                     </StackPanel>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="Откуда брать интернет (WAN)" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="CmbWan" Height="32" FontSize="13"/>
+                    </StackPanel>
                 </Grid>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="12"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="120"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="110"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="130"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0">
                         <TextBlock Text="Диапазон частот" Foreground="#CCCCCC" Margin="0,0,0,4"/>
@@ -151,7 +159,11 @@ if ($Silent) {
                             <ComboBoxItem Content="WPA3 (Только новые)"/>
                         </ComboBox>
                     </StackPanel>
-                    <Button x:Name="BtnSave" Grid.Column="4" Content="Применить" VerticalAlignment="Bottom" Height="32" Background="#2E7D32" FontWeight="SemiBold"/>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="Лимит клиентов" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                        <TextBox x:Name="TxtMaxClients" Text="8" HorizontalContentAlignment="Center"/>
+                    </StackPanel>
+                    <Button x:Name="BtnSave" Grid.Column="6" Content="Применить" VerticalAlignment="Bottom" Height="32" Background="#2E7D32" FontWeight="SemiBold"/>
                 </Grid>
             </StackPanel>
         </Border>
@@ -241,7 +253,24 @@ $CmbBand.SelectedIndex = switch ($initCfg.Band) {
     ([Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) { 2 }
     default { 0 }
 }
-$CmbAuth = $window.FindName("CmbAuth")
+$CmbWan = $window.FindName("CmbWan")
+$TxtMaxClients = $window.FindName("TxtMaxClients")
+
+# Заполняем список доступных сетевых адаптеров для раздачи интернета
+$wanAdapters = @(Get-NetAdapter | Where-Object {$_.Status -eq "Up" -and $_.InterfaceDescription -notlike "*Virtual Adapter*" -and $_.InterfaceDescription -notlike "*Wi-Fi Direct*"} | Select-Object Name, InterfaceDescription, InterfaceIndex, InterfaceGuid)
+foreach ($wa in $wanAdapters) {
+    $item = New-Object System.Windows.Controls.ComboBoxItem
+    $item.Content = "$($wa.Name) ($($wa.InterfaceDescription))"
+    $item.Tag = $wa.InterfaceIndex
+    $CmbWan.Items.Add($item) | Out-Null
+    if ($wa.InterfaceDescription -like "*Hyper-V Virtual Ethernet*") { $CmbWan.SelectedItem = $item }
+}
+if ($CmbWan.SelectedIndex -lt 0 -and $CmbWan.Items.Count -gt 0) { $CmbWan.SelectedIndex = 0 }
+
+# Читаем текущий лимит клиентов из реестра или API
+$regMax = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings" -Name "WifiMaxPeerCount" -ErrorAction SilentlyContinue).WifiMaxPeerCount
+$TxtMaxClients.Text = if ($regMax) { "$regMax" } else { "$($manager.MaxClientCount)" }
+
 $CmbAuth.SelectedIndex = switch ($initCfg.AuthenticationKind) {
     ([Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3TransitionMode) { 1 }
     ([Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3) { 2 }
@@ -255,6 +284,7 @@ $syncData = [hashtable]::Synchronized(@{
     Bssid         = "Адаптер: Поиск..."
     Traffic       = "Скачано: 0 МБ | Отдано: 0 МБ"
     Nat           = "NAT: Проверка..."
+    SelectedWanIndex = 0
     Clients       = @()
     ClientsRaw = ""
     ClientHistory = @{}
@@ -281,8 +311,12 @@ $bgPs = [powershell]::Create().AddScript({
                 $idx = $gwIp.InterfaceIndex
                 Remove-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
                 New-NetIPAddress -InterfaceIndex $idx -IPAddress 192.168.137.1 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
-                Set-NetIPInterface -InterfaceIndex $idx -Forwarding Enabled -ErrorAction SilentlyContinue
-                Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -ne $idx} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
+                $wanIdx = $syncData.SelectedWanIndex
+                if ($wanIdx -gt 0) {
+                     Set-NetIPInterface -InterfaceIndex $wanIdx -Forwarding Enabled -ErrorAction SilentlyContinue
+               } else {
+                     Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -ne $idx} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
+                }
                 Get-NetConnectionProfile -InterfaceIndex $idx -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
                 if (-not (Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue)) {
                     New-NetNat -Name "WiFiHotspotNAT" -InternalIPInterfaceAddressPrefix 192.168.137.0/24 -ErrorAction SilentlyContinue | Out-Null
@@ -383,7 +417,7 @@ $bgPs = [powershell]::Create().AddScript({
 
                         $syncData.ClientHistory[$ip] = @{
                             TimeObj   = $now
-                            TimeStr   = ($now.ToString("HH:mm"))
+                            TimeStr   = ($now.ToString("dd.MM.YYYY HH:mm"))
                             DownBytes = 0.0
                             UpBytes   = 0.0
                             Name      = $hName
@@ -470,6 +504,21 @@ function Start-HotspotNonBlocking {
     $StatusDot.Fill = "#FFC107"
     $StatusText.Text = "Остановка старой сессии..."
 
+    if ($ApplyConfig) {
+       # Сохраняем выбранный индекс WAN-интерфейса
+       if ($CmbWan.SelectedItem) { $syncData.SelectedWanIndex = [int]$CmbWan.SelectedItem.Tag }
+
+       # Применяем лимит пользователей (от 1 до 32)
+       $newMax = 8
+       if ([int]::TryParse($TxtMaxClients.Text, [ref]$newMax)) {
+          $newMax = [math]::Max(1, [math]::Min(32, $newMax))
+          $TxtMaxClients.Text = "$newMax"
+          $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings"
+          if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+          Set-ItemProperty -Path $regPath -Name "WifiMaxPeerCount" -Value $newMax -Type DWord -Force
+       }
+    }
+
     $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
     $stepTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
     $stepTimer.Tag = @{ Step = 0; Config = $cfg }
@@ -480,6 +529,7 @@ function Start-HotspotNonBlocking {
         switch ($state.Step) {
             1 { 
                 $null = $manager.StopTetheringAsync()
+                if ($state.RestartSvc) { Restart-Service icssvc -Force -ErrorAction SilentlyContinue }
                 $StatusText.Text = "Применение параметров..." 
             }
             2 { 
