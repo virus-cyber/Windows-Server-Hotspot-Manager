@@ -269,7 +269,6 @@ $LblWanInfo = $window.FindName("LblWanInfo")
 $physWifi = Get-NetAdapter | Where-Object {$_.InterfaceDescription -like "*Wi-Fi*" -or $_.InterfaceDescription -like "*Wireless*"} | Select-Object -First 1
 if ($physWifi) {
     $LblHwName.Text = $physWifi.InterfaceDescription
-    $LblHwDriver.Text = "Драйвер: $($physWifi.DriverVersion) ($($physWifi.DriverDate))"
 }
 
 $StatusDot = $window.FindName("StatusDot")
