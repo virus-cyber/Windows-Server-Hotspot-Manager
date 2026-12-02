@@ -182,7 +182,7 @@ if ($Silent) {
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="АППАРАТНЫЙ МОДУЛЬ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
                     <TextBlock x:Name="LblHwName" Text="Карта: Определение..." Margin="0,4,0,2" Foreground="#FFFFFF" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="LblHwBands" Text="Диапазоны: 2.4 / 5 ГГц" Foreground="#81C784" FontSize="11" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="LblHwBands" Text="Диапазоны: 2.4 / 5 ГГц / 6 ГГц" Foreground="#81C784" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Text="РАДИОЭФИР И КАНАЛ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
@@ -215,7 +215,7 @@ if ($Silent) {
                 <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="110"/>
                 <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="200"/>
                 <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="150"/>
-                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="125"/>
+                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="115 HorizontalContentAlignment="Center""/>
                 <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="140"/>
                 <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
@@ -254,7 +254,6 @@ try {
 } catch {}
 
 $LblHwName = $window.FindName("LblHwName")
-$LblHwDriver = $window.FindName("LblHwDriver")
 $LblWidth = $window.FindName("LblWidth")
 $LblWanInfo = $window.FindName("LblWanInfo")
 
@@ -519,9 +518,10 @@ $bgPs = [powershell]::Create().AddScript({
                     $timeCol = "$($hist.TimeStr) ($uptime)"
 
                     $isBanned = $bannedRules -contains $ip
-                    $statusStr = if ($isBanned) { "ЗАБЛОКИРОВАН" }
-                                 elseif ($cInfo.Count -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($($cInfo.Count) соед.)" }
-                                 else { "Ожидание ($($n.State))" }
+                    $statusStr = if ($isBanned) { "Заблокирован" }
+                       elseif ($cInfo.Count -gt 0) { "Активен ($($cInfo.Count) соед.)" }
+                       elseif ($n.State -eq "Reachable") { "В сети (Простой)" }
+                       else { "Спящий режим" }
 
                     $deviceCol = "$($hist.Name) ($mac)"
                      "$ip|$deviceCol|$timeCol|$chWidth|$speedCol|$trafficCol|$statusStr"
@@ -537,7 +537,6 @@ $bgPs = [powershell]::Create().AddScript({
         Start-Sleep -Milliseconds 1200
     }
 })
-
 
 $bgPs.Runspace = $bgRunspace
 $bgHandle = $bgPs.BeginInvoke()
@@ -588,11 +587,18 @@ function Start-HotspotNonBlocking {
         $cfg.Band = $targetBand
     }
     
-    $cfg.AuthenticationKind = switch ($CmbAuth.SelectedIndex) {
+    $targetAuth = switch ($CmbAuth.SelectedIndex) {
         1 { [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3TransitionMode }
         2 { [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3 }
         default { [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa2 }
     }
+
+    if ($ApplyConfig -and -not $cfg.IsAuthenticationKindSupported($targetAuth, $cfg.Band)) {
+        [System.Windows.MessageBox]::Show("Выбранный режим шифрования ($($CmbAuth.SelectedItem.Content)) не поддерживается драйвером адаптера для диапазона $($CmbBand.SelectedItem.Content). Будет использован стандартный WPA2.", "Ограничение драйвера", "OK", "Information")
+        $CmbAuth.SelectedIndex = 0
+        $targetAuth = [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa2
+    }
+    $cfg.AuthenticationKind = $targetAuth
 
     $script:isBusy = $true
     $BtnToggle.IsEnabled = $false; $BtnSave.IsEnabled = $false
