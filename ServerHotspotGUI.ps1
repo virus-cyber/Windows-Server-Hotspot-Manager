@@ -531,10 +531,15 @@ function Start-HotspotNonBlocking {
         switch ($state.Step) {
             1 { 
                 $null = $manager.StopTetheringAsync()
-                if ($state.RestartSvc) { Restart-Service icssvc -Force -ErrorAction SilentlyContinue }
+                if ($state.RestartSvc) { 
+                    Restart-Service icssvc -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue 
+                }
                 $StatusText.Text = "Применение параметров..." 
             }
             2 { 
+                if ($state.RestartSvc) {
+                    $script:manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]::CreateFromConnectionProfile($profile)
+                }
                 $null = $manager.ConfigureAccessPointAsync($state.Config)
                 $StatusText.Text = "Запуск радиомодуля..." 
             }
