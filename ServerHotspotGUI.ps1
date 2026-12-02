@@ -72,7 +72,7 @@ if ($Silent) {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Windows Server Wi-Fi Hotspot Manager" Height="680" Width="940"
+        Title="Windows Server Wi-Fi Hotspot Manager" Height="680" Width="1080"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
         Background="#1E1E1E" Foreground="#FFFFFF" FontFamily="Segoe UI">
     <Window.Resources>
@@ -257,12 +257,15 @@ if ($Silent) {
               </DataGrid.Columns>
         </DataGrid>
 
-        <!-- Кнопки управления выбранным клиентом -->
-        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,12">
-            <Button x:Name="BtnKick" Content="Отключить (Сброс)" Background="#D84315" Padding="10,6" Margin="0,0,8,0"/>
-            <Button x:Name="BtnBan" Content="Заблокировать доступ" Background="#B71C1C" Padding="10,6" Margin="0,0,8,0"/>
-            <Button x:Name="BtnUnban" Content="Разблокировать" Background="#2E7D32" Padding="10,6"/>
-        </StackPanel>
+        <!-- Кнопки управления -->
+        <Grid Grid.Row="5" Margin="0,0,0,12">
+            <Button x:Name="BtnFactoryReset" Content="Сбросить все настройки Windows" HorizontalAlignment="Left" Background="#424242" Padding="10,6" ToolTip="Удаляет правила NAT, баны брандмауэра, автозапуск и возвращает лимит 8 клиентов"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="BtnKick" Content="Отключить (Сброс)" Background="#D84315" Padding="10,6" Margin="0,0,8,0"/>
+                <Button x:Name="BtnBan" Content="Заблокировать доступ" Background="#B71C1C" Padding="10,6" Margin="0,0,8,0"/>
+                <Button x:Name="BtnUnban" Content="Разблокировать" Background="#2E7D32" Padding="10,6"/>
+            </StackPanel>
+        </Grid>
 
         <Grid Grid.Row="6">
             <CheckBox x:Name="ChkAutoStart" Content="Автозапуск при старте Windows Server" Foreground="#CCCCCC" VerticalAlignment="Center"/>
@@ -365,6 +368,7 @@ $syncData = [hashtable]::Synchronized(@{
     ForceNetSetup = $false
     WanDetails   = "WAN: Проверка..."
     WidthDetails = "Шлюз: 192.168.137.1 | MTU: 1500"
+    SiteLogs = [hashtable]::Synchronized(@{})
 })
 
 $bgRunspace = [runspacefactory]::CreateRunspace()
@@ -409,7 +413,8 @@ $bgPs = [powershell]::Create().AddScript({
     $lastRx = 0.0
     $lastTx = 0.0
     $lastTime = Get-Date
-
+    $dnsCache и Resolve-ServicePrett
+    
     while ($syncData.Running) {
         try {
             $gwIp = Get-NetIPAddress -IPAddress "192.168.137.1" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -511,6 +516,29 @@ $bgPs = [powershell]::Create().AddScript({
                     $weight = if ($sCount -gt 0) { $sCount } elseif ($n.State -eq "Reachable") { 1 } else { 0 }
                     $clientSessions[$ip] = @{ Count = $sCount; Weight = $weight }
                     $totalActiveWeight += $weight
+                    # Определяем активные сайты и сохраняем в журнал пользователя
+                    $userSessions = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip})
+                    $webSessions = @($userSessions | Where-Object {$_.ExternalDestinationPort -in @(443, 80)})
+                    if ($webSessions.Count -eq 0) { $webSessions = $userSessions }
+
+                    if (-not $syncData.SiteLogs.ContainsKey($ip)) {
+                        $syncData.SiteLogs[$ip] = ""
+                    }
+
+                    $siteCol = "—"
+                    if ($webSessions.Count -gt 0) {
+                        $lastSess = $webSessions | Select-Object -Last 1
+                        $siteCol = Resolve-ServicePretty $lastSess.ExternalDestinationAddress
+                        
+                        # Записываем уникальные обращения в журнал пользователя (сверху вниз — новые сверху)
+                        $timeStamp = (Get-Date -Format "HH:mm:ss")
+                        $logEntry = "[$timeStamp]  $siteCol  ($($lastSess.ExternalDestinationAddress):$($lastSess.ExternalDestinationPort))"
+                        $currentLog = $syncData.SiteLogs[$ip]
+                        # Добавляем запись, если этот сайт не был записан последним
+                        if ($currentLog -notmatch [regex]::Escape($siteCol)) {
+                            $syncData.SiteLogs[$ip] = "$logEntry`n$currentLog"
+                        }
+                    }                    
                 }
 
                 $rawRows = foreach ($n in $neighbors) {
@@ -558,7 +586,7 @@ $bgPs = [powershell]::Create().AddScript({
                        else { "Спящий режим" }
 
                     $deviceCol = "$($hist.Name) ($mac)"
-                     "$ip|$deviceCol|$timeCol|$chWidth|$speedCol|$trafficCol|$statusStr"
+                    "$ip|$deviceCol|$timeCol|$chWidth|$speedCol|$trafficCol|$siteCol|$statusStr"
                 }
                 $syncData.ClientsRaw = ($rawRows -join ";")
             } else {
@@ -711,7 +739,8 @@ $uiTimer.Add_Tick({
                     ChannelInfo = $parts[3]
                     Speed       = $parts[4]
                     Traffic     = $parts[5]
-                    Status      = $parts[6]
+                    CurrentSite = $parts[6] 
+                    Status      = $parts[7]
                 }
             }
         }
@@ -808,6 +837,68 @@ $BtnUnban.Add_Click({
     } else {
         Remove-NetFirewallRule -DisplayName "HotspotBan_$($sel.IP)" -ErrorAction SilentlyContinue | Out-Null
         [System.Windows.MessageBox]::Show("Блокировка с устройства $($sel.IP) снята.", "Разблокировка", "OK", "Information")
+    }
+})
+# Открытие окна с историей посещенных сайтов по двойному клику на строку пользователя
+$GridClients.Add_MouseDoubleClick({
+    $sel = $GridClients.SelectedItem
+    if (-not $sel) { return }
+    
+    $targetIp = $sel.IP
+    $devTitle = $sel.Device
+    $historyText = $syncData.SiteLogs[$targetIp]
+    if ([string]::IsNullOrWhiteSpace($historyText)) {
+        $historyText = "История обращений для этого устройства пока пуста (ожидание трафика)..."
+    }
+
+    # Создаем красивое всплывающее окно журнала посещений
+    [xml]$logXaml = @"
+<Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        Title="Журнал активности: $devTitle [$targetIp]" Height="460" Width="560"
+        WindowStartupLocation="CenterOwner" Background="#1E1E1E" Foreground="White" FontFamily="Segoe UI">
+    <Grid Margin="15">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Grid.Row="0" Text="ПОСЕЩЕННЫЕ САЙТЫ И СЕРВИСЫ (НОВЫЕ СВЕРХУ):" FontSize="12" Foreground="#4FC3F7" FontWeight="Bold" Margin="0,0,0,10"/>
+        <TextBox Grid.Row="1" x:Name="TxtLogBox" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                 Background="#252526" Foreground="#E0E0E0" BorderBrush="#3F3F46" Padding="10" FontFamily="Consolas" FontSize="13"/>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="BtnClearLog" Content="Очистить историю" Background="#D84315" Foreground="White" Padding="12,6" Margin="0,0,10,0" BorderThickness="0"/>
+            <Button x:Name="BtnCloseLog" Content="Закрыть" Background="#2D2D30" Foreground="White" Padding="15,6" BorderThickness="0"/>
+        </StackPanel>
+    </Grid>
+</Window>
+"@
+    $logWin = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $logXaml))
+    $logWin.Owner = $window
+    $txtBox = $logWin.FindName("TxtLogBox")
+    $txtBox.Text = $historyText
+
+    $logWin.FindName("BtnClearLog").Add_Click({
+        $syncData.SiteLogs[$targetIp] = ""
+        $txtBox.Text = "История очищена."
+    })
+    $logWin.FindName("BtnCloseLog").Add_Click({ $logWin.Close() })
+    $null = $logWin.ShowDialog()
+})
+
+# Кнопка полного сброса всех настроек Windows в исходное состояние
+$BtnFactoryReset = $window.FindName("BtnFactoryReset")
+$BtnFactoryReset.Add_Click({
+    $ans = [System.Windows.MessageBox]::Show("Вы уверены? Будут удалены все правила NAT, блокировки клиентов в брандмауэре, задача автозапуска и восстановлен стандартный лимит 8 клиентов.", "Полный сброс настроек", "YesNo", "Warning")
+    if ($ans -eq "Yes") {
+        if ($script:manager.TetheringOperationalState -eq "On") { $null = $script:manager.StopTetheringAsync() }
+        Unregister-ScheduledTask -TaskName "ServerHotspotAutoStart" -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-NetNat -Name "WiFiHotspotNAT" -Confirm:$false -ErrorAction SilentlyContinue
+        Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule | Out-Null
+        Get-NetFirewallRule -DisplayName "HotspotTempKick_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule | Out-Null
+        Remove-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings" -Name "WifiMaxPeerCount" -ErrorAction SilentlyContinue
+        $ChkAutoStart.IsChecked = $false
+        $TxtMaxClients.Text = "8"
+        [System.Windows.MessageBox]::Show("Все следы и настройки программы успешно очищены из системы Windows.", "Сброс выполнен", "OK", "Information")
     }
 })
 
