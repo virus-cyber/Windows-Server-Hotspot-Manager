@@ -188,12 +188,14 @@ if ($Silent) {
                 </Style>
             </DataGrid.ColumnHeaderStyle>
             <DataGrid.Columns>
-                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="110"/>
-                <DataGridTextColumn Header="MAC-адрес" Binding="{Binding MAC}" Width="125"/>
-                <DataGridTextColumn Header="Вход" Binding="{Binding ConnectedAt}" Width="65"/>
-                <DataGridTextColumn Header="Скачал / Отдал" Binding="{Binding Traffic}" Width="135"/>
+                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="105"/>
+                <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="185"/>
+                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="110"/>
+                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="135"/>
+                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
             </DataGrid.Columns>
+
         </DataGrid>
 
         <!-- Кнопки управления выбранным клиентом -->
@@ -310,30 +312,97 @@ $bgPs = [powershell]::Create().AddScript({
                     $_.LinkLayerAddress -ne ""
                 })
 
+                # Функция красивого форматирования байтов (КБ / МБ / ГБ)
+                function Format-BytesPretty($bytes) {
+                    if ($bytes -lt 0) { $bytes = 0 }
+                    if ($bytes -ge 1GB) { return "{0:N2} ГБ" -f ($bytes / 1GB) }
+                    elseif ($bytes -ge 1MB) { return "{0:N1} МБ" -f ($bytes / 1MB) }
+                    elseif ($bytes -ge 1KB) { return "{0:N0} КБ" -f ($bytes / 1KB) }
+                    else { return "$bytes Б" }
+                }
+
+                # Определение производителя / типа MAC-адреса
+                function Get-DeviceVendor($mac) {
+                    $clean = $mac -replace "[:-]", ""
+                    if ($clean.Length -lt 6) { return "Устройство" }
+                    # Проверка на локально администрируемый (рандомный) MAC (iOS/Android Privacy)
+                    $secondChar = $clean.Substring(1,1).ToUpper()
+                    if ($secondChar -in @("2","6","A","E")) { return "Смартфон (Private MAC)" }
+                    $oui = $clean.Substring(0,6).ToUpper()
+                    switch -Regex ($oui) {
+                        "^(0017F2|D0034B|F01898|3C22FB|A483E7|88665A)" { return "Apple" }
+                        "^(0012FB|001599|28395E|5001BB|8425DB|BC1485)" { return "Samsung" }
+                        "^(009EC8|14F65A|286C07|640980|7811DC|F8A45F)" { return "Xiaomi" }
+                        "^(001B21|001E64|3C970E|6805CA|8086F2|A4C3F0)" { return "Intel PC" }
+                        default { return "Клиент Wi-Fi" }
+                    }
+                }
+
+                function Format-SpeedPretty($bytesPerSec) {
+                    if ($bytesPerSec -le 512) { return "0 КБ/с" }
+                    $mbps = ($bytesPerSec * 8) / 1MB
+                    if ($mbps -ge 1) { return "{0:N1} Мбит/с" -f $mbps }
+                    else { return "{0:N0} КБ/с" -f ($bytesPerSec / 1KB) }
+                }
+
+                $now = Get-Date
                 $activeCount = [math]::Max(1, $neighbors.Count)
                 $rawRows = foreach ($n in $neighbors) {
                     $ip = $n.IPAddress
+                    $mac = $n.LinkLayerAddress
                     if (-not $syncData.ClientHistory.ContainsKey($ip)) {
+                        $hName = ""
+                        try { $hName = ([System.Net.Dns]::GetHostEntry($ip)).HostName } catch {}
+                        if (-not $hName -or $hName -eq $ip) { $hName = Get-DeviceVendor $mac }
+
                         $syncData.ClientHistory[$ip] = @{
-                            Time = (Get-Date -Format "HH:mm:ss")
-                            BaseRx = $totalRx
-                            BaseTx = $totalTx
+                            TimeObj  = $now
+                            TimeStr  = ($now.ToString("HH:mm"))
+                            BaseRx   = $totalRx
+                            BaseTx   = $totalTx
+                            PrevRx   = $totalRx
+                            PrevTx   = $totalTx
+                            PrevTime = $now
+                            Name     = $hName
                         }
                     }
                     $hist = $syncData.ClientHistory[$ip]
-                    $cDown = [math]::Max(0, [math]::Round(($totalTx - $hist.BaseTx) / $activeCount / 1MB, 2))
-                    $cUp   = [math]::Max(0, [math]::Round(($totalRx - $hist.BaseRx) / $activeCount / 1MB, 2))
+                    
+                    # Расчет мгновенной скорости за прошедший интервал
+                    $dt = ($now - $hist.PrevTime).TotalSeconds
+                    if ($dt -gt 0.2) {
+                        $spdDownBytes = [math]::Max(0, ($totalTx - $hist.PrevTx) / $activeCount / $dt)
+                        $spdUpBytes   = [math]::Max(0, ($totalRx - $hist.PrevRx) / $activeCount / $dt)
+                        $hist.PrevTx   = $totalTx
+                        $hist.PrevRx   = $totalRx
+                        $hist.PrevTime = $now
+                    } else {
+                        $spdDownBytes = 0; $spdUpBytes = 0
+                    }
+                    $speedCol = "↓ $(Format-SpeedPretty $spdDownBytes)  ↑ $(Format-SpeedPretty $spdUpBytes)"
+
+                    # Время в сети
+                    $span = $now - $hist.TimeObj
+                    $uptime = if ($span.TotalHours -ge 1) { "{0}ч {1}м" -f [math]::Floor($span.TotalHours), $span.Minutes } else { "{0} мин" -f [math]::Max(1, [math]::Floor($span.TotalMinutes)) }
+                    $timeCol = "$($hist.TimeStr) ($uptime)"
+
+                    # Общий объем трафика
+                    $downBytes = [math]::Max(0, ($totalTx - $hist.BaseTx) / $activeCount)
+                    $upBytes   = [math]::Max(0, ($totalRx - $hist.BaseRx) / $activeCount)
+                    $trafficCol = "↓ $(Format-BytesPretty $downBytes)  ↑ $(Format-BytesPretty $upBytes)"
                     
                     $isBanned = $bannedRules -contains $ip
                     $sessCount = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip}).Count
                     
                     $statusStr = if ($isBanned) { "ЗАБЛОКИРОВАН" }
                                  elseif ($sessCount -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($sessCount соед.)" }
-                                 else { "$($n.State)" }
+                                 else { "Ожидание ($($n.State))" }
 
-                    "$ip|$($n.LinkLayerAddress)|$($hist.Time)|$cDown / $cUp МБ|$statusStr"
+                    $deviceCol = "$($hist.Name) ($mac)"
+                    "$ip|$deviceCol|$timeCol|$speedCol|$trafficCol|$statusStr"
                 }
                 $syncData.ClientsRaw = ($rawRows -join ";")
+
             } else {
                 $syncData.ClientsRaw = ""
             }
@@ -436,13 +505,14 @@ $uiTimer.Add_Tick({
     if ($syncData.ClientsRaw -ne "") {
         foreach ($row in ($syncData.ClientsRaw -split ";")) {
             $parts = $row -split "\|"
-            if ($parts.Count -eq 5) {
+            if ($parts.Count -eq 6) {
                 $uiList += [PSCustomObject]@{
-                    IP          = $parts[0]
-                    MAC         = $parts[1]
-                    ConnectedAt = $parts[2]
-                    Traffic     = $parts[3]
-                    Status      = $parts[4]
+                    IP       = $parts[0]
+                    Device   = $parts[1]
+                    TimeInfo = $parts[2]
+                    Speed    = $parts[3]
+                    Traffic  = $parts[4]
+                    Status   = $parts[5]
                 }
             }
         }
@@ -485,10 +555,10 @@ $BtnBan.Add_Click({
 $BtnUnban.Add_Click({
     $sel = $GridClients.SelectedItem
     if (-not $sel) {
-        Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule | Out-Null
         [System.Windows.MessageBox]::Show("Все блокировки клиентов сняты.", "Разблокировка", "OK", "Information")
     } else {
-        Remove-NetFirewallRule -DisplayName "HotspotBan_$($sel.IP)" -ErrorAction SilentlyContinue
+        Remove-NetFirewallRule -DisplayName "HotspotBan_$($sel.IP)" -ErrorAction SilentlyContinue | Out-Null
         [System.Windows.MessageBox]::Show("Блокировка с устройства $($sel.IP) снята.", "Разблокировка", "OK", "Information")
     }
 })
