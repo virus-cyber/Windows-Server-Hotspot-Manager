@@ -1,0 +1,30 @@
+name: Build Windows Hotspot EXE
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PS2EXE and Compile
+        shell: pwsh
+        run: |
+          Install-Module -Name ps2exe -Force -Scope CurrentUser
+          Invoke-ps2exe -inputFile "ServerHotspotGUI.ps1" -outputFile "ServerHotspotManager.exe" -noConsole -requireAdmin -title "Windows Server Hotspot Manager" -version "1.2.0.0"
+
+      - name: Create Release and Upload EXE
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.2.${{ github.run_number }}
+          name: Release v1.2.${{ github.run_number }}
+          files: ServerHotspotManager.exe
