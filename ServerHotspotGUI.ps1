@@ -271,9 +271,13 @@ function Update-UI {
     $nat = Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue
     $LblNat.Text = if ($nat) { "NAT Активен (192.168.137.1)" } else { "NAT Отключен" }
 
-    $allVirt = (Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*"}).InterfaceIndex
-    $neighbors = @(Get-NetNeighbor -InterfaceIndex $allVirt -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -like "192.168.137.*" -and $_.IPAddress -ne "192.168.137.1" -and $_.IPAddress -ne "192.168.137.255" -and ($_.State -in @("Reachable","Stale","Delay"))})
-    
+    $allVirt = @(Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"}).InterfaceIndex
+    if ($allVirt.Count -gt 0) {
+        $neighbors = @(Get-NetNeighbor -InterfaceIndex $allVirt -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -like "192.168.137.*" -and $_.IPAddress -ne "192.168.137.1" -and $_.IPAddress -ne "192.168.137.255" -and ($_.State -in @("Reachable","Stale","Delay"))})
+    } else {
+        $neighbors = @()
+    }
+
     $count = [math]::Max($manager.ClientCount, $neighbors.Count)
     $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
     
