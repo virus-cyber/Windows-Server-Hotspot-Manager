@@ -740,6 +740,7 @@ $uiTimer.Add_Tick({
         if ($tipText.Length -gt 63) { $tipText = $tipText.Substring(0, 63) }
         $notifyIcon.Text = $tipText
     }
+    [System.Windows.Forms.Application]::DoEvents()
 })
 $uiTimer.Start()
 
