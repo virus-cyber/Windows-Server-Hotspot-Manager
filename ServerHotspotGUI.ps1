@@ -264,10 +264,6 @@ if ($physWifi) {
     $LblHwName.Text = $physWifi.InterfaceDescription
     $LblHwDriver.Text = "Драйвер: $($physWifi.DriverVersion) ($($physWifi.DriverDate))"
 }
-$b24 = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::TwoPointFourGigahertz)) { "2.4 ГГц" } else { "" }
-$b5  = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::FiveGigahertz)) { "5 ГГц" } else { "" }
-$b6  = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz)) { "6 ГГц" } else { "" }
-
 
 $StatusDot = $window.FindName("StatusDot")
 $StatusText = $window.FindName("StatusText")
@@ -451,10 +447,7 @@ $bgPs = [powershell]::Create().AddScript({
                 $syncData.Speed = "Линк: $spdStr (Индекс $idx)"
                 $syncData.WidthDetails = "Ширина канала: $chWidth"
 
-                $syncData.Speed = "Линк: $spdStr (Индекс $idx)"
-                $syncData.WidthDetails = "Шлюз: 192.168.137.1 | MTU: 1500"
                 # --- КОНЕЦ НОВОГО БЛОКА ---
-
                 $bannedRules = @()
                 try { $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" }) } catch {}
 
