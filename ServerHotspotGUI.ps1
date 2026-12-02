@@ -11,90 +11,42 @@ if ($hvGuid) {
 }
 $manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]::CreateFromConnectionProfile($profile)
 
-# Функция запуска и настройки маршрутизации
+# Функция запуска и настройки маршрутизации (для фонового режима -Silent)
 function Start-ServerHotspotCore {
-    param(
-        [string]$CustomSsid = "",
-        [string]$CustomPass = "",
-        [int]$BandIndex = -1
-    )
+    $cfg = $manager.GetCurrentAccessPointConfiguration()
+    $null = $manager.StopTetheringAsync()
+    Start-Sleep -Seconds 2
     
-$script:isBusy = $false
-$script:targetCfg = $null
-
-function Start-HotspotNonBlocking {
-    param([bool]$ApplyConfig = $false)
-    if ($script:isBusy) { return }
-    
-    $script:targetCfg = $manager.GetCurrentAccessPointConfiguration()
-    if ($ApplyConfig) {
-        $targetBand = switch ($CmbBand.SelectedIndex) {
-            1 { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::FiveGigahertz }
-            2 { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz }
-            default { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::TwoPointFourGigahertz }
-        }
-        if (-not $script:targetCfg.IsBandSupported($targetBand)) {
-            [System.Windows.MessageBox]::Show("Выбранный диапазон заблокирован драйвером или региональными настройками адаптера (LAR).", "Ограничение оборудования", "OK", "Warning")
-            return
-        }
-        $script:targetCfg.Ssid = $TxtSsid.Text
-        $script:targetCfg.Passphrase = $TxtPass.Text
-        $script:targetCfg.Band = $targetBand
-    }
-    
-    $script:targetCfg.AuthenticationKind = if ($script:targetCfg.Band -eq [Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) {
+    $cfg.AuthenticationKind = if ($cfg.Band -eq [Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) {
         [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3
     } else {
         [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa2
     }
+    
+    $null = $manager.ConfigureAccessPointAsync($cfg)
+    Start-Sleep -Seconds 2
+    $null = $manager.StartTetheringAsync()
+    Start-Sleep -Seconds 3
 
-    $script:isBusy = $true
-    $BtnToggle.IsEnabled = $false; $BtnSave.IsEnabled = $false
-    $StatusDot.Fill = "#FFC107"
-    $StatusText.Text = "Остановка старой сессии..."
-
-    $script:step = 0
-    $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
-    $stepTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
-    $stepTimer.Add_Tick({
-        $script:step++
-        switch ($script:step) {
-            1 { $null = $manager.StopTetheringAsync(); $StatusText.Text = "Применение параметров..." }
-            2 { $null = $manager.ConfigureAccessPointAsync($script:targetCfg); $StatusText.Text = "Запуск радиомодуля..." }
-            3 { $null = $manager.StartTetheringAsync(); $StatusText.Text = "Настройка шлюза и NAT..." }
-            4 {
-                $syncData.ForceNetSetup = $true
-                $stepTimer.Stop()
-                $script:isBusy = $false
-                $BtnToggle.IsEnabled = $true; $BtnSave.IsEnabled = $true
-            }
-        }
-    })
-    $stepTimer.Start()
-}
-
-
-    # Настройка виртуального шлюза 192.168.137.1, Forwarding и NAT
-    $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"} | Select-Object -First 1
+    $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {($_.InterfaceDescription -like "*Virtual Adapter*" -or $_.InterfaceDescription -like "*#3*" -or $_.InterfaceDescription -like "*#4*") -and $_.Status -eq "Up"} | Select-Object -First 1
     if ($vWifi) {
         Remove-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
         New-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -IPAddress 192.168.137.1 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
         Set-NetIPInterface -InterfaceIndex $vWifi.InterfaceIndex -Forwarding Enabled -ErrorAction SilentlyContinue
         Get-NetAdapter | Where-Object {$_.Status -eq "Up" -and $_.InterfaceIndex -ne $vWifi.InterfaceIndex} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
         Get-NetConnectionProfile -InterfaceIndex $vWifi.InterfaceIndex -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
-        
         if (-not (Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue)) {
-            New-NetNat -Name "WiFiHotspotNAT" -InternalIPInterfaceAddressPrefix 192.168.137.0/24 | Out-Null
+            New-NetNat -Name "WiFiHotspotNAT" -InternalIPInterfaceAddressPrefix 192.168.137.0/24 -ErrorAction SilentlyContinue | Out-Null
         }
     }
-    return "OK"
 }
 
 if ($Silent) {
     Start-Sleep -Seconds 10
-    Start-ServerHotspotCore | Out-Null
+    Start-ServerHotspotCore
     exit
 }
+
 # 2. Графический интерфейс (WPF XAML)
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -297,7 +249,7 @@ $bgRunspace.SessionStateProxy.SetVariable("syncData", $syncData)
 $bgPs = [powershell]::Create().AddScript({
     while ($syncData.Running) {
         try {
-            $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"} | Select-Object -First 1
+            $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {($_.InterfaceDescription -like "*Virtual Adapter*" -or $_.InterfaceDescription -like "*#3*" -or $_.InterfaceDescription -like "*#4*") -and $_.Status -eq "Up"} | Select-Object -First 1
             
             if ($syncData.ForceNetSetup -and $vWifi) {
                 $syncData.ForceNetSetup = $false
@@ -406,18 +358,29 @@ function Start-HotspotNonBlocking {
     $StatusDot.Fill = "#FFC107"
     $StatusText.Text = "Остановка старой сессии..."
 
-    $script:step = 0
     $stepTimer = New-Object System.Windows.Threading.DispatcherTimer
     $stepTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
+    $stepTimer.Tag = @{ Step = 0; Config = $cfg }
+    
     $stepTimer.Add_Tick({
-        $script:step++
-        switch ($script:step) {
-            1 { $null = $manager.StopTetheringAsync(); $StatusText.Text = "Применение параметров..." }
-            2 { $null = $manager.ConfigureAccessPointAsync($cfg); $StatusText.Text = "Запуск радиомодуля..." }
-            3 { $null = $manager.StartTetheringAsync(); $StatusText.Text = "Настройка шлюза и NAT..." }
+        $state = $this.Tag
+        $state.Step++
+        switch ($state.Step) {
+            1 { 
+                $null = $manager.StopTetheringAsync()
+                $StatusText.Text = "Применение параметров..." 
+            }
+            2 { 
+                $null = $manager.ConfigureAccessPointAsync($state.Config)
+                $StatusText.Text = "Запуск радиомодуля..." 
+            }
+            3 { 
+                $null = $manager.StartTetheringAsync()
+                $StatusText.Text = "Настройка шлюза и NAT..." 
+            }
             4 {
+                $this.Stop()
                 $syncData.ForceNetSetup = $true
-                $stepTimer.Stop()
                 $script:isBusy = $false
                 $BtnToggle.IsEnabled = $true; $BtnSave.IsEnabled = $true
             }
