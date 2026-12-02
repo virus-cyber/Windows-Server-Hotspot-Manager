@@ -242,15 +242,19 @@ $ChkAutoStart.IsChecked = [bool](Get-ScheduledTask -TaskName "ServerHotspotAutoS
 function Update-UI {
     $isOn = ($manager.TetheringOperationalState -eq "On")
     if ($isOn) {
-        $StatusDot.Fill = "#4CAF50"
-        $StatusText.Text = "Активно (В эфире)"
-        $BtnToggle.Content = "Выключить раздачу"
-        $BtnToggle.Background = "#C62828"
+        if ($BtnToggle.IsEnabled) {
+            $StatusDot.Fill = "#4CAF50"
+            $StatusText.Text = "Активно (В эфире)"
+            $BtnToggle.Content = "Выключить раздачу"
+            $BtnToggle.Background = "#C62828"
+        }
     } else {
-        $StatusDot.Fill = "#F44336"
-        $StatusText.Text = "Отключено"
-        $BtnToggle.Content = "Включить раздачу"
-        $BtnToggle.Background = "#0078D4"
+        if ($BtnToggle.IsEnabled) {
+            $StatusDot.Fill = "#F44336"
+            $StatusText.Text = "Отключено"
+            $BtnToggle.Content = "Включить раздачу"
+            $BtnToggle.Background = "#0078D4"
+        }
     }
 
     $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"} | Select-Object -First 1
@@ -259,8 +263,8 @@ function Update-UI {
         $LblBssid.Text = "Адаптер: $($vWifi.Name) ($($vWifi.MacAddress))"
         $stats = Get-NetAdapterStatistics -Name $vWifi.Name -IncludeHidden -ErrorAction SilentlyContinue
         if ($stats) {
-            $rx = [math]::Round($stats.ReceivedBytes/1MB, 1)
-            $tx = [math]::Round($stats.SentBytes/1MB, 1)
+            $rx = [math]::Round($stats.ReceivedBytes/1MB, 2)
+            $tx = [math]::Round($stats.SentBytes/1MB, 2)
             $LblTraffic.Text = "Скачано: $rx МБ | Отдано: $tx МБ"
         }
     } else {
@@ -271,33 +275,124 @@ function Update-UI {
     $nat = Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue
     $LblNat.Text = if ($nat) { "NAT Активен (192.168.137.1)" } else { "NAT Отключен" }
 
+    # Мгновенный поиск клиентов без тормозящего Resolve-DnsName
     $allVirt = @(Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"}).InterfaceIndex
     if ($allVirt.Count -gt 0) {
-        $neighbors = @(Get-NetNeighbor -InterfaceIndex $allVirt -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -like "192.168.137.*" -and $_.IPAddress -ne "192.168.137.1" -and $_.IPAddress -ne "192.168.137.255" -and ($_.State -in @("Reachable","Stale","Delay"))})
+        $neighbors = @(Get-NetNeighbor -InterfaceIndex $allVirt -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+            $_.IPAddress -like "192.168.137.*" -and 
+            $_.IPAddress -ne "192.168.137.1" -and 
+            $_.IPAddress -ne "192.168.137.255" -and 
+            $_.LinkLayerAddress -ne "00-00-00-00-00-00" -and
+            ($_.State -in @("Reachable","Stale","Delay","Probe"))
+        })
     } else {
         $neighbors = @()
     }
-
+    
     $count = [math]::Max($manager.ClientCount, $neighbors.Count)
     $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
     
     $list = foreach ($n in $neighbors) {
-        $hostName = (Resolve-DnsName $n.IPAddress -ErrorAction SilentlyContinue).NameHost
-        [PSCustomObject]@{ IP = $n.IPAddress; MAC = $n.LinkLayerAddress; Host = if ($hostName) { $hostName } else { $n.State } }
+        [PSCustomObject]@{ 
+            IP = $n.IPAddress
+            MAC = $n.LinkLayerAddress
+            Host = if ($n.State -eq "Reachable") { "Онлайн (Активен)" } else { "Подключен (Ожидание)" }
+        }
     }
     $GridClients.ItemsSource = @($list)
 }
 
-$BtnToggle.Add_Click({
-    $BtnToggle.IsEnabled = $false; $BtnSave.IsEnabled = $false
-    if ($manager.TetheringOperationalState -eq "On") {
-        $null = $manager.StopTetheringAsync()
+# Таймер обновления каждую 1 секунду
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromSeconds(1)
+$timer.Add_Tick({ Update-UI })
+$timer.Start()
+
+
+function Run-HotspotAsync {
+    param([string]$Ssid = "", [string]$Pass = "", [int]$Band = -1)
+    
+    $BtnToggle.IsEnabled = $false
+    $BtnSave.IsEnabled = $false
+    $StatusText.Text = "Применение настроек..."
+    $StatusDot.Fill = "#FFC107"
+
+    # Запускаем тяжелую сетевую задачу в фоновом потоке, чтобы окно не зависало
+    $ps = [powershell]::Create().AddScript({
+        param($mgr, $s, $p, $b)
+        $cfg = $mgr.GetCurrentAccessPointConfiguration()
+        if ($b -ge 0) {
+            $targetBand = switch ($b) {
+                1 { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::FiveGigahertz }
+                2 { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz }
+                default { [Windows.Networking.NetworkOperators.TetheringWiFiBand]::TwoPointFourGigahertz }
+            }
+            if (-not $cfg.IsBandSupported($targetBand)) { return "UNSUPPORTED_BAND" }
+            $cfg.Band = $targetBand
+        }
+        if ($s -ne "") { $cfg.Ssid = $s }
+        if ($p -ne "") { $cfg.Passphrase = $p }
+
+        $null = $mgr.StopTetheringAsync()
         Start-Sleep -Seconds 2
+        
+        if ($cfg.Band -eq [Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) {
+            $cfg.AuthenticationKind = [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3
+        } else {
+            $cfg.AuthenticationKind = [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa2
+        }
+        
+        $null = $mgr.ConfigureAccessPointAsync($cfg)
+        Start-Sleep -Seconds 2
+        $null = $mgr.StartTetheringAsync()
+        Start-Sleep -Seconds 3
+
+        $vWifi = Get-NetAdapter -IncludeHidden | Where-Object {$_.InterfaceDescription -like "*Virtual Adapter*" -and $_.Status -eq "Up"} | Select-Object -First 1
+        if ($vWifi) {
+            Remove-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
+            New-NetIPAddress -InterfaceIndex $vWifi.InterfaceIndex -IPAddress 192.168.137.1 -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
+            Set-NetIPInterface -InterfaceIndex $vWifi.InterfaceIndex -Forwarding Enabled -ErrorAction SilentlyContinue
+            Get-NetAdapter | Where-Object {$_.Status -eq "Up" -and $_.InterfaceIndex -ne $vWifi.InterfaceIndex} | Set-NetIPInterface -Forwarding Enabled -ErrorAction SilentlyContinue
+            Get-NetConnectionProfile -InterfaceIndex $vWifi.InterfaceIndex -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
+            if (-not (Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue)) {
+                New-NetNat -Name "WiFiHotspotNAT" -InternalIPInterfaceAddressPrefix 192.168.137.0/24 | Out-Null
+            }
+        }
+        return "OK"
+    }).AddArgument($manager).AddArgument($Ssid).AddArgument($Pass).AddArgument($Band)
+
+    $handle = $ps.BeginInvoke()
+
+    # Проверяем завершение фоновой задачи без блокировки окна
+    $checkTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $checkTimer.Interval = [TimeSpan]::FromMilliseconds(300)
+    $checkTimer.Add_Tick({
+        if ($handle.IsCompleted) {
+            $checkTimer.Stop()
+            $res = $ps.EndInvoke($handle)
+            $ps.Dispose()
+            if ($res -eq "UNSUPPORTED_BAND") {
+                [System.Windows.MessageBox]::Show("Выбранный диапазон заблокирован драйвером или региональными настройками адаптера (LAR).", "Ограничение оборудования", "OK", "Warning")
+            }
+            $BtnToggle.IsEnabled = $true
+            $BtnSave.IsEnabled = $true
+            Update-UI
+        }
+    })
+    $checkTimer.Start()
+}
+
+$BtnToggle.Add_Click({
+    if ($manager.TetheringOperationalState -eq "On") {
+        $BtnToggle.IsEnabled = $false
+        $StatusText.Text = "Остановка..."
+        $null = $manager.StopTetheringAsync()
+        Start-Sleep -Seconds 1
+        $BtnToggle.IsEnabled = $true
+        Update-UI
     } else {
-        Start-ServerHotspotCore | Out-Null
+        Run-HotspotAsync
     }
-    $BtnToggle.IsEnabled = $true; $BtnSave.IsEnabled = $true
-    Update-UI
 })
 
 $BtnSave.Add_Click({
@@ -305,13 +400,7 @@ $BtnSave.Add_Click({
         [System.Windows.MessageBox]::Show("Пароль должен содержать минимум 8 символов!", "Ошибка", "OK", "Warning")
         return
     }
-    $BtnToggle.IsEnabled = $false; $BtnSave.IsEnabled = $false
-    $res = Start-ServerHotspotCore -CustomSsid $TxtSsid.Text -CustomPass $TxtPass.Text -BandIndex $CmbBand.SelectedIndex
-    if ($res -eq "UNSUPPORTED_BAND") {
-        [System.Windows.MessageBox]::Show("Выбранный диапазон заблокирован драйвером или региональными настройками адаптера (LAR).", "Ограничение оборудования", "OK", "Warning")
-    }
-    $BtnToggle.IsEnabled = $true; $BtnSave.IsEnabled = $true
-    Update-UI
+    Run-HotspotAsync -Ssid $TxtSsid.Text -Pass $TxtPass.Text -Band $CmbBand.SelectedIndex
 })
 
 $ChkAutoStart.Add_Checked({
