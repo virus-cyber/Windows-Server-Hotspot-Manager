@@ -130,18 +130,28 @@ if ($Silent) {
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="15"/>
-                        <ColumnDefinition Width="160"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="120"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0">
                         <TextBlock Text="Диапазон частот" Foreground="#CCCCCC" Margin="0,0,0,4"/>
-                        <ComboBox x:Name="CmbBand" Height="32" FontSize="14">
-                            <ComboBoxItem Content="2.4 ГГц (Макс. дальность, WPA2)" Tag="2.4"/>
-                            <ComboBoxItem Content="5 ГГц (Макс. скорость, WPA2)" Tag="5"/>
-                            <ComboBoxItem Content="6 ГГц (Wi-Fi 6E/7 320 МГц, WPA3)" Tag="6"/>
+                        <ComboBox x:Name="CmbBand" Height="32" FontSize="13">
+                            <ComboBoxItem Content="2.4 ГГц"/>
+                            <ComboBoxItem Content="5 ГГц"/>
+                            <ComboBoxItem Content="6 ГГц (Wi-Fi 7)"/>
                         </ComboBox>
                     </StackPanel>
-                    <Button x:Name="BtnSave" Grid.Column="2" Content="Применить" VerticalAlignment="Bottom" Height="32" Background="#2E7D32" FontWeight="SemiBold"/>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Шифрование" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="CmbAuth" Height="32" FontSize="13">
+                            <ComboBoxItem Content="WPA2 (Совместимый)"/>
+                            <ComboBoxItem Content="WPA2 / WPA3 (Смешанный)"/>
+                            <ComboBoxItem Content="WPA3 (Только новые)"/>
+                        </ComboBox>
+                    </StackPanel>
+                    <Button x:Name="BtnSave" Grid.Column="4" Content="Применить" VerticalAlignment="Bottom" Height="32" Background="#2E7D32" FontWeight="SemiBold"/>
                 </Grid>
             </StackPanel>
         </Border>
@@ -230,6 +240,13 @@ $CmbBand.SelectedIndex = switch ($initCfg.Band) {
     ([Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) { 2 }
     default { 0 }
 }
+$CmbAuth = $window.FindName("CmbAuth")
+$CmbAuth.SelectedIndex = switch ($initCfg.AuthenticationKind) {
+    ([Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3TransitionMode) { 1 }
+    ([Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3) { 2 }
+    default { 0 }
+}
+
 $ChkAutoStart.IsChecked = [bool](Get-ScheduledTask -TaskName "ServerHotspotAutoStart" -ErrorAction SilentlyContinue)
 
 $syncData = [hashtable]::Synchronized(@{
@@ -238,6 +255,7 @@ $syncData = [hashtable]::Synchronized(@{
     Traffic       = "Скачано: 0 МБ | Отдано: 0 МБ"
     Nat           = "NAT: Проверка..."
     Clients       = @()
+    ClientsRaw = ""
     ClientHistory = @{}
     Running       = $true
     ForceNetSetup = $false
@@ -317,7 +335,7 @@ $bgPs = [powershell]::Create().AddScript({
                 }
                 $syncData.ClientsRaw = ($rawRows -join ";")
             } else {
-              $syncData.ClientsRaw = "" вместо $syncData.Clients = @()
+                $syncData.ClientsRaw = ""
             }
 
             $nat = Get-NetNat -Name "WiFiHotspotNAT" -ErrorAction SilentlyContinue
@@ -350,10 +368,10 @@ function Start-HotspotNonBlocking {
         $cfg.Band = $targetBand
     }
     
-    $cfg.AuthenticationKind = if ($cfg.Band -eq [Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz) {
-        [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3
-    } else {
-        [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa2
+    $cfg.AuthenticationKind = switch ($CmbAuth.SelectedIndex) {
+        1 { [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3TransitionMode }
+        2 { [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa3 }
+        default { [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind]::Wpa2 }
     }
 
     $script:isBusy = $true
@@ -413,10 +431,7 @@ $uiTimer.Add_Tick({
     $LblTraffic.Text = $syncData.Traffic
     $LblNat.Text = $syncData.Nat
     
-    $count = [math]::Max($manager.ClientCount, $syncData.Clients.Count)
-    $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
-    
-    $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
+
     $uiList = @()
     if ($syncData.ClientsRaw -ne "") {
         foreach ($row in ($syncData.ClientsRaw -split ";")) {
