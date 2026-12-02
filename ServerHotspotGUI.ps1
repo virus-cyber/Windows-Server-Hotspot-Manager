@@ -1,5 +1,24 @@
 param([switch]$Silent)
 
+# Защита от запуска второй копии программы (Mutex + сигнал на разворачивание из трея)
+$createdNew = $false
+$script:appMutex = New-Object System.Threading.Mutex($true, "Global\ServerHotspotManager_SingleInstance", [ref]$createdNew)
+
+if (-not $createdNew) {
+    # Если программа уже запущена, отправляем ей сигнал по NamedPipe, чтобы она развернулась из трея
+    if (-not $Silent) {
+        try {
+            $pipeClient = New-Object System.IO.Pipes.NamedPipeClientStream(".", "ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::Out)
+            $pipeClient.Connect(500)
+            $writer = New-Object System.IO.StreamWriter($pipeClient)
+            $writer.WriteLine("SHOW")
+            $writer.Flush()
+            $pipeClient.Dispose()
+        } catch {}
+    }
+    exit
+}
+
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
@@ -707,6 +726,13 @@ $uiTimer.Add_Tick({
             if ($item.IP -eq $selectedIp) { $GridClients.SelectedItem = $item; break }
         }
     }
+    if ($pipeSync.ShowRequested) {
+        $pipeSync.ShowRequested = $false
+        $window.Show()
+        $window.WindowState = "Normal"
+        $window.Activate()
+    }
+
     # Обновление текста подсказки в трее (внутри таймера!)
     if ($notifyIcon) {
         $stShort = if ($script:manager.TetheringOperationalState -eq "On") { "ВКЛ" } else { "ВЫКЛ" }
@@ -884,6 +910,8 @@ $window.Add_Closing({
 
 # Полная очистка ресурсов при выходе
 $window.Add_Closed({
+    $pipeSync.Running = $false
+    if ($script:appMutex) { $script:appMutex.ReleaseMutex(); $script:appMutex.Dispose() }
     $syncData.Running = $false
     $uiTimer.Stop()
     $notifyIcon.Visible = $false
@@ -891,6 +919,25 @@ $window.Add_Closed({
     $bgPs.Dispose()
     $bgRunspace.Close()
 })
+
+# Слушатель сигнала от второй копии для разворачивания окна из трея
+$pipeSync = [hashtable]::Synchronized(@{ ShowRequested = $false; Running = $true })
+$pipeRunspace = [runspacefactory]::CreateRunspace()
+$pipeRunspace.Open()
+$pipeRunspace.SessionStateProxy.SetVariable("pipeSync", $pipeSync)
+$pipePs = [powershell]::Create().AddScript({
+    while ($pipeSync.Running) {
+        try {
+            $pipeServer = New-Object System.IO.Pipes.NamedPipeServerStream("ServerHotspotManager_Pipe", [System.IO.Pipes.PipeDirection]::In)
+            $pipeServer.WaitForConnection()
+            $reader = New-Object System.IO.StreamReader($pipeServer)
+            if ($reader.ReadLine() -eq "SHOW") { $pipeSync.ShowRequested = $true }
+            $pipeServer.Dispose()
+        } catch { Start-Sleep -Milliseconds 500 }
+    }
+})
+$pipePs.Runspace = $pipeRunspace
+$null = $pipePs.BeginInvoke()
 
 $null = $window.ShowDialog()
 
