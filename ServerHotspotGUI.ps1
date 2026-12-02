@@ -607,12 +607,47 @@ $uiTimer.Start()
 
 $BtnKick.Add_Click({
     $sel = $GridClients.SelectedItem
-    if (-not $sel) { [System.Windows.MessageBox]::Show("Выберите устройство в таблице!", "Внимание", "OK", "Information"); return }
+    if (-not $sel) { 
+        [System.Windows.MessageBox]::Show("Выберите устройство в таблице!", "Внимание", "OK", "Information")
+        return 
+    }
     
-    Get-NetNeighbor -IPAddress $sel.IP -ErrorAction SilentlyContinue | Remove-NetNeighbor -Confirm:$false -ErrorAction SilentlyContinue
-    $syncData.ClientHistory.Remove($sel.IP)
-    [System.Windows.MessageBox]::Show("Сессия устройства $($sel.IP) ($($sel.MAC)) сброшена.", "Отключение", "OK", "Information")
+    $targetIp = $sel.IP
+    # Извлекаем MAC-адрес из колонки "Устройство / MAC" (формат XX-XX-XX-XX-XX-XX)
+    $targetMac = ""
+    if ($sel.Device -match "([0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2})") {
+        $targetMac = ($Matches[1] -replace "[:-]", "").ToUpper()
+    }
+
+    # 1. Физически выкидываем устройство из Wi-Fi Direct через удаление его PnP-сессии
+    if ($targetMac -ne "") {
+        $pnpDevices = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like "*$targetMac*" }
+        foreach ($dev in $pnpDevices) {
+            pnputil /remove-device "$($dev.InstanceId)" | Out-Null
+        }
+    }
+
+    # 2. Сбрасываем ARP-запись и историю статистики
+    Get-NetNeighbor -IPAddress $targetIp -ErrorAction SilentlyContinue | Remove-NetNeighbor -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+    $syncData.ClientHistory.Remove($targetIp)
+
+    # 3. Временно (на 8 секунд) блокируем трафик, чтобы телефон окончательно разорвал сессию и не переподключился мгновенно
+    $tempRule = "HotspotTempKick_$targetIp"
+    New-NetFirewallRule -DisplayName $tempRule -Direction Inbound -RemoteAddress $targetIp -Action Block -ErrorAction SilentlyContinue | Out-Null
+    New-NetFirewallRule -DisplayName $tempRule -Direction Outbound -RemoteAddress $targetIp -Action Block -ErrorAction SilentlyContinue | Out-Null
+
+    $kickTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $kickTimer.Interval = [TimeSpan]::FromSeconds(8)
+    $kickTimer.Tag = $tempRule
+    $kickTimer.Add_Tick({
+        $this.Stop()
+        Remove-NetFirewallRule -DisplayName $this.Tag -ErrorAction SilentlyContinue | Out-Null
+    })
+    $kickTimer.Start()
+
+    [System.Windows.MessageBox]::Show("Устройство $targetIp отключено от Wi-Fi (сброс сессии на 8 сек).", "Клиент отключен", "OK", "Information")
 })
+
 
 $BtnBan.Add_Click({
     $sel = $GridClients.SelectedItem
