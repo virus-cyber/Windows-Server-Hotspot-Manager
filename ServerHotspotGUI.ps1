@@ -716,7 +716,7 @@ $uiTimer.Add_Tick({
             }
         }
     }
-    $count = [math]::Max($manager.ClientCount, $uiList.Count)
+    $count = [math]::Max($script:manager.ClientCount, $uiList.Count)
     $LblClientsHeader.Text = "ПОДКЛЮЧЕННЫЕ УСТРОЙСТВА ($count / $($manager.MaxClientCount))"
     
     $selectedIp = if ($GridClients.SelectedItem) { $GridClients.SelectedItem.IP } else { $null }
