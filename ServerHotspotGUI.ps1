@@ -70,7 +70,6 @@ if ($Silent) {
     exit
 }
 # 2. Графический интерфейс (WPF XAML)
-[xml]$xaml = @"
 <Window xmlns="http://microsoft.com"
         xmlns:x="http://microsoft.com"
         Title="Windows Server Wi-Fi Hotspot Manager" Height="640" Width="540"
@@ -210,7 +209,7 @@ if ($Silent) {
         </Grid>
     </Grid>
 </Window>
-"@
+
 $reader = (New-Object System.Xml.XmlNodeReader $xaml)
 $window = [Windows.Markup.XamlReader]::Load($reader)
 
