@@ -1,6 +1,7 @@
 param([switch]$Silent)
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Add-Type -AssemblyName System.Drawing
 
 # 1. Инициализация сетевого профиля (приоритет Hyper-V vEthernet, иначе основной интернет)
 $hvGuid = (Get-NetAdapter | Where-Object {$_.InterfaceDescription -like "*Hyper-V Virtual Ethernet*" -and $_.Status -eq "Up"} | Select-Object -First 1).InterfaceGuid
@@ -105,7 +106,7 @@ if ($Silent) {
                         <TextBlock x:Name="StatusText" Text="Отключено" FontSize="18" FontWeight="Bold"/>
                     </StackPanel>
                 </StackPanel>
-                <Button x:Name="BtnToggle" Content="Включить раздачу" HorizontalAlignment="Right" Width="160" Height="40" Background="#0078D4" FontWeight="Bold" FontSize="14"/>
+                <Button x:Name="BtnToggle" Content="Включить раздачу" HorizontalAlignment="Right" Width="165" Height="40" Background="#0078D4" FontWeight="Bold" FontSize="14"/>
             </Grid>
         </Border>
 
@@ -168,21 +169,33 @@ if ($Silent) {
             </StackPanel>
         </Border>
 
+        <!-- Блок 2: Расширенная телеметрия из 3 колонок -->
         <Border Grid.Row="2" Background="#252526" CornerRadius="8" Padding="12" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*"/>
+                    <ColumnDefinition Width="12"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="1.1*"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="РАДИОМОДУЛЬ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="LblSpeed" Text="Линк: Н/Д" Margin="0,4,0,2" Foreground="#4FC3F7"/>
-                    <TextBlock x:Name="LblBssid" Text="MAC: Н/Д" Foreground="#CCCCCC" FontSize="12"/>
+                    <TextBlock Text="АППАРАТНЫЙ МОДУЛЬ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="LblHwName" Text="Карта: Определение..." Margin="0,4,0,2" Foreground="#FFFFFF" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="LblHwDriver" Text="Драйвер: Н/Д" Foreground="#CCCCCC" FontSize="11"/>
+                    <TextBlock x:Name="LblHwBands" Text="Диапазоны: 2.4 / 5 ГГц" Foreground="#81C784" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1">
-                    <TextBlock Text="ШЛЮЗ И ОБЩИЙ ТРАФИК (NAT)" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="LblNat" Text="Шлюз: 192.168.137.1" Margin="0,4,0,2" Foreground="#81C784"/>
-                    <TextBlock x:Name="LblTraffic" Text="Трафик: 0 МБ / 0 МБ" Foreground="#CCCCCC" FontSize="12"/>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="РАДИОЭФИР И КАНАЛ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="LblSpeed" Text="Линк: Н/Д" Margin="0,4,0,2" Foreground="#4FC3F7" FontSize="12"/>
+                    <TextBlock x:Name="LblBssid" Text="Интерфейс: Н/Д" Foreground="#CCCCCC" FontSize="11"/>
+                    <TextBlock x:Name="LblWidth" Text="Ширина / Стандарт: Н/Д" Foreground="#BA68C8" FontSize="11" Margin="0,2,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="МАРШРУТИЗАЦИЯ И WAN" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="LblNat" Text="Шлюз: 192.168.137.1" Margin="0,4,0,2" Foreground="#81C784" FontSize="12"/>
+                    <TextBlock x:Name="LblTraffic" Text="Трафик: 0 МБ / 0 МБ" Foreground="#CCCCCC" FontSize="11"/>
+                    <TextBlock x:Name="LblWanInfo" Text="WAN IP: Проверка..." Foreground="#FFB74D" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -202,7 +215,7 @@ if ($Silent) {
               <DataGrid.Columns>
                 <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="115"/>
                 <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="210"/>
-                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="115"/>
+                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="165"/>
                 <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="145"/>
                 <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="165"/>
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
@@ -226,6 +239,37 @@ if ($Silent) {
 
 $reader = (New-Object System.Xml.XmlNodeReader $xaml)
 $window = [Windows.Markup.XamlReader]::Load($reader)
+
+try {
+    $bmp = New-Object System.Drawing.Bitmap 32, 32
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0, 120, 212))), 1, 1, 30, 30)
+    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 2.5
+    $g.DrawArc($pen, 7, 9, 18, 18, 225, 90)
+    $g.DrawArc($pen, 11, 13, 10, 10, 225, 90)
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)), 14, 21, 4, 4)
+    $g.Dispose()
+    $window.Icon = [System.Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($bmp.GetHicon(), [System.Windows.Int32Rect]::Empty, [System.Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
+} catch {}
+
+$LblHwName = $window.FindName("LblHwName")
+$LblHwDriver = $window.FindName("LblHwDriver")
+$LblHwBands = $window.FindName("LblHwBands")
+$LblWidth = $window.FindName("LblWidth")
+$LblWanInfo = $window.FindName("LblWanInfo")
+
+# Заполняем аппаратную информацию о физической Wi-Fi карте один раз при старте
+$physWifi = Get-NetAdapter | Where-Object {$_.InterfaceDescription -like "*Wi-Fi*" -or $_.InterfaceDescription -like "*Wireless*"} | Select-Object -First 1
+if ($physWifi) {
+    $LblHwName.Text = $physWifi.InterfaceDescription
+    $LblHwDriver.Text = "Драйвер: $($physWifi.DriverVersion) ($($physWifi.DriverDate))"
+}
+$b24 = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::TwoPointFourGigahertz)) { "2.4 ГГц" } else { "" }
+$b5  = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::FiveGigahertz)) { "5 ГГц" } else { "" }
+$b6  = if ($initCfg.IsBandSupported([Windows.Networking.NetworkOperators.TetheringWiFiBand]::SixGigahertz)) { "6 ГГц" } else { "" }
+$LblHwBands.Text = "Доступно: " + ((@($b24, $b5, $b6) | Where-Object {$_ -ne ""}) -join " • ")
+
 
 $StatusDot = $window.FindName("StatusDot")
 $StatusText = $window.FindName("StatusText")
@@ -292,6 +336,8 @@ $syncData = [hashtable]::Synchronized(@{
     ClientHistory = @{}
     Running       = $true
     ForceNetSetup = $false
+    WanDetails   = "WAN: Проверка..."
+    WidthDetails = "Шлюз: 192.168.137.1 | MTU: 1500"
 })
 
 $bgRunspace = [runspacefactory]::CreateRunspace()
@@ -384,6 +430,17 @@ $bgPs = [powershell]::Create().AddScript({
                 
                 $natSessions = @()
                 try { $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue) } catch {}
+                
+                # --- НАЧАЛО НОВОГО БЛОКА (WAN, NAT-сессии и параметры линка) ---
+                $wanIpObj = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -ne $idx -and $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*"} | Select-Object -First 1
+                $syncData.WanDetails = if ($wanIpObj) { "WAN: $($wanIpObj.IPAddress) | Сессий NAT: $($natSessions.Count)" } else { "WAN: Нет IP | Сессий NAT: $($natSessions.Count)" }
+                
+                $vStats = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceIndex -eq $idx}
+                $spdStr = if ($vStats -and $vStats.LinkSpeed) { $vStats.LinkSpeed } else { "Активен" }
+                $syncData.Speed = "Линк: $spdStr (Индекс $idx)"
+                $syncData.WidthDetails = "Шлюз: 192.168.137.1 | MTU: 1500"
+                # --- КОНЕЦ НОВОГО БЛОКА ---
+
                 $bannedRules = @()
                 try { $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" }) } catch {}
 
@@ -592,7 +649,8 @@ $uiTimer.Add_Tick({
     $LblBssid.Text = $syncData.Bssid
     $LblTraffic.Text = $syncData.Traffic
     $LblNat.Text = $syncData.Nat
-    
+    $LblWanInfo.Text = $syncData.WanDetails
+    $LblWidth.Text = $syncData.WidthDetails
 
     $uiList = @()
     if ($syncData.ClientsRaw -ne "") {
