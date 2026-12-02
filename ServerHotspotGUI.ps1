@@ -896,7 +896,6 @@ $itemExit.Add_Click({
 $window.Add_StateChanged({
     if ($window.WindowState -eq "Minimized") {
         $window.Hide()
-        $notifyIcon.ShowBalloonTip(2000, "Wi-Fi Hotspot Manager", "Программа свернута в трей и продолжает работу в фоне.", [System.Windows.Forms.ToolTipIcon]::Info)
     }
 })
 
@@ -919,6 +918,7 @@ $window.Add_Closed({
     $notifyIcon.Dispose()
     $bgPs.Dispose()
     $bgRunspace.Close()
+    [System.Windows.Forms.Application]::ExitThread()
 })
 
 # Слушатель сигнала от второй копии для разворачивания окна из трея
@@ -940,6 +940,6 @@ $pipePs = [powershell]::Create().AddScript({
 $pipePs.Runspace = $pipeRunspace
 $null = $pipePs.BeginInvoke()
 
-$null = $window.ShowDialog()
-
-
+# Показываем окно и запускаем нативный цикл сообщений Windows для идеальной работы трея
+$window.Show()
+[System.Windows.Forms.Application]::Run()
