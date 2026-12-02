@@ -52,7 +52,7 @@ if ($Silent) {
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Windows Server Wi-Fi Hotspot Manager" Height="680" Width="640"
-        WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
         Background="#1E1E1E" Foreground="#FFFFFF" FontFamily="Segoe UI">
     <Window.Resources>
         <Style TargetType="Button">
@@ -187,15 +187,14 @@ if ($Silent) {
                     <Setter Property="Padding" Value="8,6"/>
                 </Style>
             </DataGrid.ColumnHeaderStyle>
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="105"/>
-                <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="185"/>
-                <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="110"/>
-                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="135"/>
-                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
-                <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
-            </DataGrid.Columns>
-
+<DataGrid.Columns>
+    <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="115"/>
+    <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="210"/>
+    <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="115"/>
+    <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="145"/>
+    <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="165"/>
+    <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
+</DataGrid.Columns>
         </DataGrid>
 
         <!-- Кнопки управления выбранным клиентом -->
@@ -272,6 +271,8 @@ $bgPs = [powershell]::Create().AddScript({
             # Ищем интерфейс напрямую в IP-стеке по шлюзу 192.168.137.1 или по подсети APIPA (169.254)
             $gwIp = Get-NetIPAddress -IPAddress "192.168.137.1" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
             
+            try { $hName = (([System.Net.Dns]::GetHostEntry($ip)).HostName) -replace "\.mshome\.net$", "" } catch {}
+
             if (-not $gwIp) {
                 # Если шлюз еще не назначен, ищем активный беспроводной интерфейс по имени
                 $gwIp = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.InterfaceAlias -like "*Беспроводная*" -or $_.InterfaceAlias -like "*Wi-Fi*" -or $_.InterfaceAlias -like "*Local Area Connection*"} | Where-Object {$_.IPAddress -like "169.254.*"} | Select-Object -First 1
@@ -299,7 +300,7 @@ $bgPs = [powershell]::Create().AddScript({
                 $stats = Get-NetAdapterStatistics -Name $gwIp.InterfaceAlias -IncludeHidden -ErrorAction SilentlyContinue
                 $totalRx = if ($stats) { $stats.ReceivedBytes } else { 0 }
                 $totalTx = if ($stats) { $stats.SentBytes } else { 0 }
-                $syncData.Traffic = "Скачано: $([math]::Round($totalRx/1MB, 2)) МБ | Отдано: $([math]::Round($totalTx/1MB, 2)) МБ"
+                $syncData.Traffic = "Скачано: $(Format-BytesPretty $totalRx)) МБ | Отдано: $(Format-BytesPretty $totalTx)) МБ"
                 
                 $natSessions = @(Get-NetNatSession -ErrorAction SilentlyContinue)
                 $bannedRules = @(Get-NetFirewallRule -DisplayName "HotspotBan_*" -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName -replace "HotspotBan_", "" })
@@ -344,58 +345,81 @@ $bgPs = [powershell]::Create().AddScript({
                     if ($mbps -ge 1) { return "{0:N1} Мбит/с" -f $mbps }
                     else { return "{0:N0} КБ/с" -f ($bytesPerSec / 1KB) }
                 }
-
+                
                 $now = Get-Date
-                $activeCount = [math]::Max(1, $neighbors.Count)
+                # Считаем суммарную активность (количество активных NAT-сессий) всех клиентов в эту секунду
+                $clientSessions = @{}
+                $totalActiveWeight = 0
+                foreach ($n in $neighbors) {
+                    $ip = $n.IPAddress
+                    $sCount = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip}).Count
+                    # Если сессий 0, но статус Reachable (идет локальный пинг/ARP), даем минимальный вес 1, иначе 0
+                    $weight = if ($sCount -gt 0) { $sCount } elseif ($n.State -eq "Reachable") { 1 } else { 0 }
+                    $clientSessions[$ip] = @{ Count = $sCount; Weight = $weight }
+                    $totalActiveWeight += $weight
+                }
+
+                # Считаем, сколько байт прошло через адаптер с прошлого замера
+                if (-not $syncData.ContainsKey("LastAdapterRx")) {
+                    $syncData.LastAdapterRx = $totalRx
+                    $syncData.LastAdapterTx = $totalTx
+                    $syncData.LastAdapterTime = $now
+                }
+                $dt = ($now - $syncData.LastAdapterTime).TotalSeconds
+                $deltaDown = [math]::Max(0, $totalTx - $syncData.LastAdapterTx)
+                $deltaUp   = [math]::Max(0, $totalRx - $syncData.LastAdapterRx)
+                
+                if ($dt -gt 0.2) {
+                    $syncData.LastAdapterRx = $totalRx
+                    $syncData.LastAdapterTx = $totalTx
+                    $syncData.LastAdapterTime = $now
+                }
+
                 $rawRows = foreach ($n in $neighbors) {
                     $ip = $n.IPAddress
                     $mac = $n.LinkLayerAddress
                     if (-not $syncData.ClientHistory.ContainsKey($ip)) {
                         $hName = ""
-                        try { $hName = ([System.Net.Dns]::GetHostEntry($ip)).HostName } catch {}
+                        try { $hName = (([System.Net.Dns]::GetHostEntry($ip)).HostName) -replace "\.mshome\.net$", "" } catch {}
                         if (-not $hName -or $hName -eq $ip) { $hName = Get-DeviceVendor $mac }
 
                         $syncData.ClientHistory[$ip] = @{
-                            TimeObj  = $now
-                            TimeStr  = ($now.ToString("HH:mm"))
-                            BaseRx   = $totalRx
-                            BaseTx   = $totalTx
-                            PrevRx   = $totalRx
-                            PrevTx   = $totalTx
-                            PrevTime = $now
-                            Name     = $hName
+                            TimeObj   = $now
+                            TimeStr   = ($now.ToString("HH:mm"))
+                            DownBytes = 0.0
+                            UpBytes   = 0.0
+                            Name      = $hName
                         }
                     }
                     $hist = $syncData.ClientHistory[$ip]
-                    
-                    # Расчет мгновенной скорости за прошедший интервал
-                    $dt = ($now - $hist.PrevTime).TotalSeconds
-                    if ($dt -gt 0.2) {
-                        $spdDownBytes = [math]::Max(0, ($totalTx - $hist.PrevTx) / $activeCount / $dt)
-                        $spdUpBytes   = [math]::Max(0, ($totalRx - $hist.PrevRx) / $activeCount / $dt)
-                        $hist.PrevTx   = $totalTx
-                        $hist.PrevRx   = $totalRx
-                        $hist.PrevTime = $now
-                    } else {
-                        $spdDownBytes = 0; $spdUpBytes = 0
-                    }
-                    $speedCol = "↓ $(Format-SpeedPretty $spdDownBytes)  ↑ $(Format-SpeedPretty $spdUpBytes)"
+                    $cInfo = $clientSessions[$ip]
 
-                    # Время в сети
+                    # Начисляем трафик и скорость только этому клиенту пропорционально его активным соединениям
+                    if ($totalActiveWeight -gt 0 -and $cInfo.Weight -gt 0 -and $dt -gt 0.2) {
+                        $share = $cInfo.Weight / $totalActiveWeight
+                        $myDeltaDown = $deltaDown * $share
+                        $myDeltaUp   = $deltaUp * $share
+                        
+                        $hist.DownBytes += $myDeltaDown
+                        $hist.UpBytes   += $myDeltaUp
+                        
+                        $spdDownBytes = $myDeltaDown / $dt
+                        $spdUpBytes   = $myDeltaUp / $dt
+                    } else {
+                        $spdDownBytes = 0
+                        $spdUpBytes   = 0
+                    }
+
+                    $speedCol = "↓ $(Format-SpeedPretty $spdDownBytes)  ↑ $(Format-SpeedPretty $spdUpBytes)"
+                    $trafficCol = "↓ $(Format-BytesPretty $hist.DownBytes)  ↑ $(Format-BytesPretty $hist.UpBytes)"
+
                     $span = $now - $hist.TimeObj
                     $uptime = if ($span.TotalHours -ge 1) { "{0}ч {1}м" -f [math]::Floor($span.TotalHours), $span.Minutes } else { "{0} мин" -f [math]::Max(1, [math]::Floor($span.TotalMinutes)) }
                     $timeCol = "$($hist.TimeStr) ($uptime)"
 
-                    # Общий объем трафика
-                    $downBytes = [math]::Max(0, ($totalTx - $hist.BaseTx) / $activeCount)
-                    $upBytes   = [math]::Max(0, ($totalRx - $hist.BaseRx) / $activeCount)
-                    $trafficCol = "↓ $(Format-BytesPretty $downBytes)  ↑ $(Format-BytesPretty $upBytes)"
-                    
                     $isBanned = $bannedRules -contains $ip
-                    $sessCount = @($natSessions | Where-Object {$_.InternalIPAddress -eq $ip}).Count
-                    
                     $statusStr = if ($isBanned) { "ЗАБЛОКИРОВАН" }
-                                 elseif ($sessCount -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($sessCount соед.)" }
+                                 elseif ($cInfo.Count -gt 0 -or $n.State -eq "Reachable") { "Онлайн ($($cInfo.Count) соед.)" }
                                  else { "Ожидание ($($n.State))" }
 
                     $deviceCol = "$($hist.Name) ($mac)"
