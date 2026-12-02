@@ -2,6 +2,7 @@ param([switch]$Silent)
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 
 # 1. Инициализация сетевого профиля (приоритет Hyper-V vEthernet, иначе основной интернет)
 $hvGuid = (Get-NetAdapter | Where-Object {$_.InterfaceDescription -like "*Hyper-V Virtual Ethernet*" -and $_.Status -eq "Up"} | Select-Object -First 1).InterfaceGuid
@@ -182,7 +183,7 @@ if ($Silent) {
                 <StackPanel Grid.Column="0">
                     <TextBlock Text="АППАРАТНЫЙ МОДУЛЬ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
                     <TextBlock x:Name="LblHwName" Text="Карта: Определение..." Margin="0,4,0,2" Foreground="#FFFFFF" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="LblHwBands" Text="Диапазоны: 2.4 / 5 ГГц / 6 ГГц" Foreground="#81C784" FontSize="11" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="LblHwBands" Text="Диапазоны: 2.4 / 5 / 6 ГГц" Foreground="#81C784" FontSize="11" Margin="0,2,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Text="РАДИОЭФИР И КАНАЛ" FontSize="11" Foreground="#9E9E9E" FontWeight="SemiBold"/>
@@ -215,7 +216,7 @@ if ($Silent) {
                 <DataGridTextColumn Header="IP-адрес" Binding="{Binding IP}" Width="110"/>
                 <DataGridTextColumn Header="Устройство / MAC" Binding="{Binding Device}" Width="200"/>
                 <DataGridTextColumn Header="Вход (В сети)" Binding="{Binding TimeInfo}" Width="150"/>
-                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="125">
+                <DataGridTextColumn Header="Канал / Ширина" Binding="{Binding ChannelInfo}" Width="115">
                    <DataGridTextColumn.ElementStyle>
                      <Style TargetType="TextBlock">
                        <Setter Property="HorizontalAlignment" Value="Center"/>
@@ -224,8 +225,15 @@ if ($Silent) {
                    </DataGridTextColumn.ElementStyle>
                  </DataGridTextColumn>
 
-                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="140"/>
+                <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="130"/>
                 <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
+                   <DataGridTextColumn.ElementStyle>
+                     <Style TargetType="TextBlock">
+                       <Setter Property="HorizontalAlignment" Value="Center"/>
+                       <Setter Property="VerticalAlignment" Value="Center"/>
+                     </Style>
+                   </DataGridTextColumn.ElementStyle>
+                 </DataGridTextColumn>                
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
               </DataGrid.Columns>
         </DataGrid>
@@ -701,6 +709,15 @@ $uiTimer.Add_Tick({
     }
 
 })
+    # Обновление текста подсказки в трее (ограничение Windows — максимум 63 символа)
+    if ($notifyIcon) {
+        $stShort = if ($script:manager.TetheringOperationalState -eq "On") { "ВКЛ" } else { "ВЫКЛ" }
+        $tipText = "Wi-Fi: $stShort | Клиентов: $count/$($script:manager.MaxClientCount)`n$($syncData.Traffic -replace 'Скачано: ','↓' -replace ' \| Отдано: ',' ↑')"
+        if ($tipText.Length -gt 63) { $tipText = $tipText.Substring(0, 63) }
+        $notifyIcon.Text = $tipText
+    }
+
+
 $uiTimer.Start()
 
 $BtnKick.Add_Click({
@@ -798,12 +815,86 @@ $ChkAutoStart.Add_Unchecked({
     Unregister-ScheduledTask -TaskName "ServerHotspotAutoStart" -Confirm:$false -ErrorAction SilentlyContinue
 })
 
+# --- СИСТЕМНЫЙ ТРЕЙ (NOTIFY ICON) ---
+$script:allowExit = $false
+$notifyIcon = New-Object System.Windows.Forms.NotifyIcon
+$notifyIcon.Visible = $true
+
+# Используем ту же красивую иконку Wi-Fi для трея
+try {
+    $bmpTray = New-Object System.Drawing.Bitmap 32, 32
+    $gT = [System.Drawing.Graphics]::FromImage($bmpTray)
+    $gT.SmoothingMode = 'AntiAlias'
+    $gT.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0, 120, 212))), 1, 1, 30, 30)
+    $penT = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 2.5
+    $gT.DrawArc($penT, 7, 9, 18, 18, 225, 90)
+    $gT.DrawArc($penT, 11, 13, 10, 10, 225, 90)
+    $gT.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)), 14, 21, 4, 4)
+    $gT.Dispose()
+    $notifyIcon.Icon = [System.Drawing.Icon]::FromHandle($bmpTray.GetHicon())
+} catch {}
+
+# Контекстное меню по правому клику на иконку в трее
+$trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$itemShow = $trayMenu.Items.Add("Открыть панель управления")
+$itemStart = $trayMenu.Items.Add("Включить раздачу")
+$itemStop = $trayMenu.Items.Add("Выключить раздачу")
+$trayMenu.Items.Add("-") | Out-Null
+$itemExit = $trayMenu.Items.Add("Полный выход")
+$notifyIcon.ContextMenuStrip = $trayMenu
+
+$itemShow.Add_Click({
+    $window.Show()
+    $window.WindowState = "Normal"
+    $window.Activate()
+})
+
+$notifyIcon.Add_DoubleClick({
+    $window.Show()
+    $window.WindowState = "Normal"
+    $window.Activate()
+})
+
+$itemStart.Add_Click({
+    if ($script:manager.TetheringOperationalState -ne "On") { Start-HotspotNonBlocking -ApplyConfig $false }
+})
+
+$itemStop.Add_Click({
+    if ($script:manager.TetheringOperationalState -eq "On") { $null = $script:manager.StopTetheringAsync() }
+})
+
+$itemExit.Add_Click({
+    $script:allowExit = $true
+    $window.Close()
+})
+
+# Сворачивание в трей при нажатии на "Свернуть" (_)
+$window.Add_StateChanged({
+    if ($window.WindowState -eq "Minimized") {
+        $window.Hide()
+        $notifyIcon.ShowBalloonTip(2000, "Wi-Fi Hotspot Manager", "Программа свернута в трей и продолжает работу в фоне.", [System.Windows.Forms.ToolTipIcon]::Info)
+    }
+})
+
+# Сворачивание в трей при нажатии на крестик (X), если не нажат "Полный выход"
+$window.Add_Closing({
+    param($sender, $e)
+    if (-not $script:allowExit) {
+        $e.Cancel = $true
+        $window.Hide()
+    }
+})
+
+# Полная очистка ресурсов при выходе
 $window.Add_Closed({
     $syncData.Running = $false
     $uiTimer.Stop()
+    $notifyIcon.Visible = $false
+    $notifyIcon.Dispose()
     $bgPs.Dispose()
     $bgRunspace.Close()
 })
 
 $null = $window.ShowDialog()
+
 
