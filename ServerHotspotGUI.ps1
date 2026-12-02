@@ -226,14 +226,14 @@ if ($Silent) {
                  </DataGridTextColumn>
 
                 <DataGridTextColumn Header="Скорость (↓ / ↑)" Binding="{Binding Speed}" Width="130"/>
-                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155"/>
+                <DataGridTextColumn Header="Трафик (↓ Скач / ↑ Отд)" Binding="{Binding Traffic}" Width="155">
                    <DataGridTextColumn.ElementStyle>
                      <Style TargetType="TextBlock">
                        <Setter Property="HorizontalAlignment" Value="Center"/>
                        <Setter Property="VerticalAlignment" Value="Center"/>
                      </Style>
                    </DataGridTextColumn.ElementStyle>
-                 </DataGridTextColumn>                
+                </DataGridTextColumn>              
                 <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="*"/>
               </DataGrid.Columns>
         </DataGrid>
@@ -707,17 +707,14 @@ $uiTimer.Add_Tick({
             if ($item.IP -eq $selectedIp) { $GridClients.SelectedItem = $item; break }
         }
     }
-
-})
-    # Обновление текста подсказки в трее (ограничение Windows — максимум 63 символа)
+    # Обновление текста подсказки в трее (внутри таймера!)
     if ($notifyIcon) {
         $stShort = if ($script:manager.TetheringOperationalState -eq "On") { "ВКЛ" } else { "ВЫКЛ" }
         $tipText = "Wi-Fi: $stShort | Клиентов: $count/$($script:manager.MaxClientCount)`n$($syncData.Traffic -replace 'Скачано: ','↓' -replace ' \| Отдано: ',' ↑')"
         if ($tipText.Length -gt 63) { $tipText = $tipText.Substring(0, 63) }
         $notifyIcon.Text = $tipText
     }
-
-
+})
 $uiTimer.Start()
 
 $BtnKick.Add_Click({
